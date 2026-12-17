@@ -25,6 +25,16 @@ const PIECE_NAME_PATTERNS = [
   { key: 'b_p', prefix: 'piece_pawn_black' },
 ];
 
+// Y-heights (in scaled world units above piece base) for slim brushed-gold collar rings
+const PIECE_GOLD_RING_Y = {
+  k: [0.053, 0.662],
+  q: [0.069, 0.698],
+  b: [0.075, 0.556],
+  r: [0.058, 0.542],
+  p: [0.058, 0.413],
+  n: [0.062],
+};
+
 function easeInOutCubic(t) {
   return t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
 }
@@ -84,9 +94,16 @@ export class ChessScene {
       whitePiece: null,
       blackPiece: null,
       board: null,
+      goldAccent: new THREE.MeshStandardMaterial({
+        color: '#e5be69',
+        metalness: 0.88,
+        roughness: 0.24,
+        envMapIntensity: 1.15,
+      }),
     };
     this.baseTextures = {};
     this.woodTextures = {};
+    this.squareGlowTexture = this._createSquareGlowTexture();
 
     this.selectedSquare = null;
     this.legalTargets = new Map();
@@ -108,8 +125,8 @@ export class ChessScene {
   }
 
   _initRendererAndCamera() {
-    const width = this.container.clientWidth || window.innerWidth;
-    const height = this.container.clientHeight || window.innerHeight;
+    const width = Math.max(1, this.container.clientWidth || window.innerWidth || 800);
+    const height = Math.max(1, this.container.clientHeight || window.innerHeight || 600);
 
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
@@ -361,6 +378,21 @@ export class ChessScene {
   }
 
   _loadAssets() {
+    let readyCalled = false;
+    let loadTimeout = 0;
+    const finishReady = () => {
+      if (readyCalled || this._disposed) return;
+      readyCalled = true;
+      clearTimeout(loadTimeout);
+      this.onReady();
+    };
+
+    // Safety fallback so a stalled CDN asset never traps the player on the loading overlay
+    loadTimeout = setTimeout(() => {
+      console.warn('Asset loading timed out; opening board.');
+      finishReady();
+    }, 10000);
+
     const hdrLoader = new HDRLoader();
     hdrLoader.load(
       './textures/chess/wooden_lounge_1k.hdr',
@@ -376,7 +408,14 @@ export class ChessScene {
       () => {},
     );
 
-    const gltfLoader = new GLTFLoader();
+    const manager = new THREE.LoadingManager();
+    manager.onProgress = (_url, loaded, total) => {
+      if (total > 0) {
+        this.onLoadProgress(Math.min(1, loaded / total));
+      }
+    };
+
+    const gltfLoader = new GLTFLoader(manager);
     gltfLoader.load(
       './models/chess_set/chess_set_1k.gltf',
       (gltf) => {
@@ -386,22 +425,49 @@ export class ChessScene {
         } catch (err) {
           console.error('Failed to initialize chess_set_1k.gltf:', err);
         }
-        this.onReady();
+        finishReady();
       },
       (xhr) => {
         if (xhr.total > 0) {
-          this.onLoadProgress(Math.min(1, xhr.loaded / xhr.total));
+          this.onLoadProgress(Math.min(0.35, (xhr.loaded / xhr.total) * 0.35));
         }
       },
       (err) => {
         console.error('Failed to load chess_set_1k.gltf:', err);
-        this.onReady();
+        finishReady();
       },
     );
   }
 
+  _createSquareGlowTexture() {
+    const s = 256;
+    const canvas = document.createElement('canvas');
+    canvas.width = s;
+    canvas.height = s;
+    const ctx = canvas.getContext('2d');
+    ctx.clearRect(0, 0, s, s);
+
+    // Clean glowing cyan-teal aura with crisp outer frame (no busy inner grid lines)
+    const grad = ctx.createRadialGradient(s / 2, s / 2, 18, s / 2, s / 2, s * 0.55);
+    grad.addColorStop(0, 'rgba(90, 255, 226, 0.24)');
+    grad.addColorStop(0.7, 'rgba(56, 226, 199, 0.16)');
+    grad.addColorStop(1, 'rgba(56, 226, 199, 0.0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, s, s);
+
+    ctx.shadowColor = '#5ef7dc';
+    ctx.shadowBlur = 16;
+    ctx.strokeStyle = '#c8fff5';
+    ctx.lineWidth = 8;
+    ctx.strokeRect(10, 10, s - 20, s - 20);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
   _upgradeMaterial(srcMat, { isBoard = false } = {}) {
-    return new THREE.MeshPhysicalMaterial({
+    const mat = new THREE.MeshPhysicalMaterial({
       map: srcMat?.map || null,
       normalMap: srcMat?.normalMap || null,
       normalScale: new THREE.Vector2(1.0, 1.0),
@@ -415,6 +481,59 @@ export class ChessScene {
       envMapIntensity: isBoard ? 0.35 : 0.88,
       side: THREE.DoubleSide,
     });
+
+    if (!isBoard) {
+      mat.userData.goldUniforms = {
+        uGoldStrength: { value: 1.0 },
+        uGoldColor: { value: new THREE.Color('#f2d178') },
+      };
+      mat.customProgramCacheKey = () => 'royal-gold-finial-v2';
+      mat.onBeforeCompile = (shader) => {
+        Object.assign(shader.uniforms, mat.userData.goldUniforms);
+        shader.vertexShader = shader.vertexShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+            attribute float aFinialY;
+            varying float vPieceY;
+            varying float vFinialY;`,
+          )
+          .replace(
+            '#include <begin_vertex>',
+            `#include <begin_vertex>
+            vPieceY = position.y;
+            vFinialY = aFinialY;`,
+          );
+
+        shader.fragmentShader = shader.fragmentShader
+          .replace(
+            '#include <common>',
+            `#include <common>
+            uniform float uGoldStrength;
+            uniform vec3 uGoldColor;
+            varying float vPieceY;
+            varying float vFinialY;`,
+          )
+          .replace(
+            '#include <color_fragment>',
+            `#include <color_fragment>
+            float goldMask = smoothstep(vFinialY - 0.012, vFinialY + 0.008, vPieceY) * uGoldStrength;
+            diffuseColor.rgb = mix(diffuseColor.rgb, uGoldColor, goldMask);`,
+          )
+          .replace(
+            '#include <roughnessmap_fragment>',
+            `#include <roughnessmap_fragment>
+            roughnessFactor = mix(roughnessFactor, 0.22, goldMask);`,
+          )
+          .replace(
+            '#include <metalnessmap_fragment>',
+            `#include <metalnessmap_fragment>
+            metalnessFactor = mix(metalnessFactor, 0.92, goldMask);`,
+          );
+      };
+    }
+
+    return mat;
   }
 
   _createWoodGrainTexture(hexA, hexB) {
@@ -549,12 +668,66 @@ export class ChessScene {
         }
       }
 
-      this.prototypes.set(key, { geometries: clonedGeos, side });
+      const pieceType = key.slice(2);
+      const finialY =
+        pieceType === 'k' ? 1.005 : pieceType === 'q' ? 1.032 : pieceType === 'b' ? 0.955 : 99.0;
+      for (const g of clonedGeos) {
+        const posAttr = g.getAttribute('position');
+        if (posAttr) {
+          const finialArr = new Float32Array(posAttr.count);
+          finialArr.fill(finialY);
+          g.setAttribute('aFinialY', new THREE.BufferAttribute(finialArr, 1));
+        }
+      }
+      const accentGeometries = this._buildPieceAccentRings(pieceType, clonedGeos);
+      this.prototypes.set(key, { geometries: clonedGeos, accentGeometries, side });
     }
 
     this.woodTextures.boxwood = this._createWoodGrainTexture('#dfbe86', '#b88e52');
     this.woodTextures.rosewood = this._createWoodGrainTexture('#5a2c1c', '#2c120a');
     this.applyTheme(this.themeName);
+  }
+
+  _buildPieceAccentRings(pieceType, geometries) {
+    const targetYs = PIECE_GOLD_RING_Y[pieceType] || [];
+    const rings = [];
+
+    for (const targetY of targetYs) {
+      const pts = [];
+      let sumX = 0;
+      let sumZ = 0;
+
+      for (const geo of geometries) {
+        const pos = geo.getAttribute('position');
+        if (!pos) continue;
+        for (let i = 0; i < pos.count; i++) {
+          const vy = pos.getY(i);
+          if (Math.abs(vy - targetY) <= 0.005) {
+            const vx = pos.getX(i);
+            const vz = pos.getZ(i);
+            pts.push([vx, vz]);
+            sumX += vx;
+            sumZ += vz;
+          }
+        }
+      }
+
+      if (pts.length < 8) continue;
+      const cx = sumX / pts.length;
+      const cz = sumZ / pts.length;
+      let maxR = 0;
+      for (const [vx, vz] of pts) {
+        maxR = Math.max(maxR, Math.hypot(vx - cx, vz - cz));
+      }
+      if (maxR <= 0.02) continue;
+
+      const torus = new THREE.TorusGeometry(maxR + 0.0018, 0.0062, 10, 28);
+      torus.rotateX(Math.PI / 2);
+      torus.translate(cx, targetY, cz);
+      rings.push(torus);
+    }
+
+    return rings;
   }
 
   /**
@@ -569,17 +742,38 @@ export class ChessScene {
     const wMat = this.materials.whitePiece;
     const bMat = this.materials.blackPiece;
     const brdMat = this.materials.board;
+    const goldMat = this.materials.goldAccent;
+
+    if (goldMat) {
+      if (themeName === 'wood') {
+        goldMat.color.set('#d4a857');
+        goldMat.roughness = 0.28;
+      } else {
+        goldMat.color.set('#e8c36e');
+        goldMat.roughness = 0.22;
+      }
+      goldMat.needsUpdate = true;
+    }
+
+    for (const pMat of [wMat, bMat]) {
+      const gu = pMat.userData?.goldUniforms;
+      if (gu) {
+        gu.uGoldStrength.value = themeName === 'wood' ? 0.65 : 1.0;
+        gu.uGoldColor.value.set(themeName === 'wood' ? '#d8b263' : '#f2d178');
+      }
+    }
 
     if (themeName === 'marble') {
       wMat.map = this.baseTextures.whitePiece.map;
       wMat.normalMap = this.baseTextures.whitePiece.normalMap;
       wMat.roughnessMap = this.baseTextures.whitePiece.roughnessMap;
-      wMat.color.set('#ffffff');
+      // Warm creamy ivory tint so White pieces pop cleanly off cool light marble squares
+      wMat.color.set('#f3dfbc');
       wMat.metalness = 0.0;
-      wMat.roughness = 0.72;
-      wMat.clearcoat = 0.14;
-      wMat.clearcoatRoughness = 0.36;
-      wMat.envMapIntensity = 0.85;
+      wMat.roughness = 0.64;
+      wMat.clearcoat = 0.18;
+      wMat.clearcoatRoughness = 0.34;
+      wMat.envMapIntensity = 0.88;
 
       bMat.map = this.baseTextures.blackPiece.map;
       bMat.normalMap = this.baseTextures.blackPiece.normalMap;
@@ -591,12 +785,12 @@ export class ChessScene {
       bMat.clearcoatRoughness = 0.34;
       bMat.envMapIntensity = 0.95;
 
-      // Honed matte-satin marble board: rich veining with zero harsh glare
+      // Cool honed marble board: subdued light squares for clear piece separation
       brdMat.map = this.baseTextures.board.map;
-      brdMat.color.set('#f5f3ef');
+      brdMat.color.set('#cdd4de');
       brdMat.roughness = 0.92;
       brdMat.clearcoat = 0.0;
-      brdMat.envMapIntensity = 0.3;
+      brdMat.envMapIntensity = 0.28;
     } else if (themeName === 'wood') {
       wMat.map = this.woodTextures.boxwood;
       wMat.normalMap = this.baseTextures.whitePiece.normalMap;
@@ -619,7 +813,7 @@ export class ChessScene {
       bMat.envMapIntensity = 0.8;
 
       brdMat.map = this.baseTextures.board.map;
-      brdMat.color.set('#e5bd8d');
+      brdMat.color.set('#d7ad7c');
       brdMat.roughness = 0.88;
       brdMat.clearcoat = 0.0;
       brdMat.envMapIntensity = 0.32;
@@ -685,6 +879,13 @@ export class ChessScene {
       child.castShadow = true;
       child.receiveShadow = true;
       group.add(child);
+    }
+    if (proto.accentGeometries && this.materials.goldAccent) {
+      for (const ringGeo of proto.accentGeometries) {
+        const ring = new THREE.Mesh(ringGeo, this.materials.goldAccent);
+        ring.receiveShadow = true;
+        group.add(ring);
+      }
     }
   }
 
@@ -1007,6 +1208,7 @@ export class ChessScene {
     for (const [sq, mesh] of this.squareOverlays.entries()) {
       let color = '#f2c15a';
       let opacity = 0;
+      let useGlowGrid = false;
 
       if (this.lastMove) {
         if (sq === this.lastMove.from) {
@@ -1018,14 +1220,23 @@ export class ChessScene {
         }
       }
       if (this.selectedSquare === sq) {
-        color = '#ffe07d';
-        opacity = 0.5;
+        color = '#5ef7dc';
+        opacity = 0.92;
+        useGlowGrid = true;
       }
       if (this.hintMove && (sq === this.hintMove.from || sq === this.hintMove.to)) {
         color = '#38e2c7';
-        opacity = 0.4;
+        opacity = 0.85;
+        useGlowGrid = true;
       }
 
+      const targetMap = useGlowGrid ? this.squareGlowTexture : null;
+      const targetBlending = useGlowGrid ? THREE.AdditiveBlending : THREE.NormalBlending;
+      if (mesh.material.map !== targetMap || mesh.material.blending !== targetBlending) {
+        mesh.material.map = targetMap;
+        mesh.material.blending = targetBlending;
+        mesh.material.needsUpdate = true;
+      }
       mesh.material.color.set(color);
       mesh.material.opacity = opacity;
     }
@@ -1262,8 +1473,8 @@ export class ChessScene {
 
     this._onResize = () => {
       if (this._disposed) return;
-      const w = this.container.clientWidth || window.innerWidth;
-      const h = this.container.clientHeight || window.innerHeight;
+      const w = Math.max(1, this.container.clientWidth || window.innerWidth || 800);
+      const h = Math.max(1, this.container.clientHeight || window.innerHeight || 600);
       this.camera.aspect = w / h;
       if (!this.cameraTween) {
         const { fov, endPos, maxDist } = this._getResponsiveCameraConfig(
@@ -1415,6 +1626,8 @@ export class ChessScene {
     dom.removeEventListener('contextmenu', this._onContextMenu);
     window.removeEventListener('resize', this._onResize);
     this.controls.dispose();
+    this.squareGlowTexture?.dispose();
+    this.materials.goldAccent?.dispose();
     this.renderer.dispose();
     if (dom.parentNode === this.container) {
       this.container.removeChild(dom);
