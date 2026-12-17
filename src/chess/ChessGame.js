@@ -11,6 +11,8 @@ const TIME_CONTROLS = {
   rapid10: { label: '10 Min', seconds: 600, increment: 0 },
 };
 
+const HINT_STORAGE_KEY = 'royal_chess_hint_state_v1';
+
 /**
  * Coordinates 3D rendering, FIDE chess rules, AI opponent, clocks, and HUD.
  */
@@ -46,6 +48,19 @@ export class ChessGame {
     this._clockTimer = null;
     this._timeoutWinner = null;
 
+    this.hintCredits = 0;
+    this._hintStatePromise = null;
+    this._isHintBusy = false;
+    this._isAdPaused = false;
+    this._platformMuted = false;
+    this._unsubscribeCgSettings = () => {};
+    this._onVisibilityChange = () => {
+      this._lastClockTick = performance.now();
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', this._onVisibilityChange);
+    }
+
     this.scene = new ChessScene(container, {
       onSquareClick: (sq) => this._handleSquareClick(sq),
       onLoadProgress: (pct) => this.ui?.setLoadProgress(pct),
@@ -73,7 +88,53 @@ export class ChessGame {
     });
 
     this._startClockLoop();
+    this._loadHintState();
     this._refreshUI();
+  }
+
+  _saveHintState() {
+    this.cg.setSavedItem(
+      HINT_STORAGE_KEY,
+      JSON.stringify({ freeGranted: true, credits: Math.max(0, this.hintCredits) }),
+    );
+  }
+
+  _syncForceMute() {
+    this.audio.setForceMuted(this._platformMuted || this._isAdPaused);
+  }
+
+  _loadHintState() {
+    if (this._hintStatePromise) return this._hintStatePromise;
+    this._hintStatePromise = (async () => {
+      await this.cg.init();
+      this._platformMuted = this.cg.isAudioMutedByPlatform();
+      this._syncForceMute();
+      this._unsubscribeCgSettings = this.cg.onSettingsChange((settings) => {
+        this._platformMuted = Boolean(settings.muteAudio);
+        this._syncForceMute();
+      });
+
+      const raw = this.cg.getSavedItem(HINT_STORAGE_KEY);
+      let loaded = false;
+      if (raw) {
+        try {
+          const parsed = JSON.parse(raw);
+          if (parsed && parsed.freeGranted === true) {
+            this.hintCredits = Math.max(0, Math.floor(Number(parsed.credits) || 0));
+            loaded = true;
+          }
+        } catch {
+          // Corrupt storage value; re-initialize safely
+        }
+      }
+      if (!loaded) {
+        // Grant 1 free hint once for first-time players (persists across refreshes)
+        this.hintCredits = 1;
+        this._saveHintState();
+      }
+      this._refreshUI();
+    })();
+    return this._hintStatePromise;
   }
 
   _handleSceneReady() {
@@ -327,20 +388,78 @@ export class ChessGame {
   }
 
   async requestHint() {
-    if (!this.hasStarted || this.isAiThinking || this.pendingPromotion) return;
+    if (!this.hasStarted || this.isAiThinking || this.pendingPromotion || this._isHintBusy) return;
+    if (this.hintMove) return;
     const status = this.rules.getStatus();
     if (status.isGameOver || this._timeoutWinner) return;
+
+    await this._loadHintState();
     const activeMatchId = this.matchId;
+
+    if (this.hintCredits <= 0) {
+      this._isHintBusy = true;
+      this._refreshUI();
+
+      const adResult = await this.cg.requestRewardedAd({
+        onStart: () => {
+          this._isAdPaused = true;
+          this._syncForceMute();
+        },
+        onEnd: () => {
+          this._isAdPaused = false;
+          this._lastClockTick = performance.now();
+          this._syncForceMute();
+        },
+      });
+
+      if (!adResult.rewarded) {
+        this._isHintBusy = false;
+        this._refreshUI();
+        this.ui.showToast(
+          adResult.reason === 'unavailable'
+            ? 'Rewarded ads are unavailable in local preview'
+            : 'Watch the full ad to unlock a hint',
+        );
+        return;
+      }
+
+      // Redeem +1 hint and persist immediately so progress is never lost
+      this.hintCredits += 1;
+      this._saveHintState();
+
+      const latestStatus = this.rules.getStatus();
+      if (
+        this.matchId !== activeMatchId ||
+        !this.hasStarted ||
+        latestStatus.isGameOver ||
+        this._timeoutWinner ||
+        this.isAiThinking
+      ) {
+        this._isHintBusy = false;
+        this._refreshUI();
+        this.ui.showToast('+1 Hint saved');
+        return;
+      }
+    }
+
+    this._isHintBusy = true;
+    this._refreshUI();
     const fen = this.rules.getFen();
-    this.ui.setHintLoading(true);
     const res = await this.ai.getHint(fen);
-    this.ui.setHintLoading(false);
-    if (this.matchId !== activeMatchId) return;
+    this._isHintBusy = false;
+    if (this.matchId !== activeMatchId || this.rules.getFen() !== fen) {
+      this._refreshUI();
+      return;
+    }
     if (res?.move) {
+      this.hintCredits = Math.max(0, this.hintCredits - 1);
+      this._saveHintState();
       this.hintMove = res.move;
       this.evalWhiteCp = res.evalWhiteCp ?? this.evalWhiteCp;
       this.mateIn = res.mateIn ?? null;
       this._refreshAll();
+    } else {
+      this._refreshUI();
     }
   }
 
@@ -422,8 +541,14 @@ export class ChessGame {
         return;
       }
       const status = this.rules.getStatus();
-      // Start counting only after first move so player isn't penalized while reading UI
-      if (this.rules.getMoveCount() === 0 || status.isGameOver || this._timeoutWinner) {
+      // Start counting only after first move, and pause while watching ads or tab-hidden
+      if (
+        this.rules.getMoveCount() === 0 ||
+        status.isGameOver ||
+        this._timeoutWinner ||
+        this._isAdPaused ||
+        (typeof document !== 'undefined' && document.hidden)
+      ) {
         this._lastClockTick = performance.now();
         return;
       }
@@ -439,6 +564,7 @@ export class ChessGame {
         this.isAiThinking = false;
         this.matchId++;
         this.audio.playGameOver(this.mode === 'ai' && winner === this.playerColor);
+        this.cg.gameplayStop();
         this.ui.showGameOver({
           title: winner === 'w' ? 'White Wins!' : 'Black Wins!',
           subtitle: 'Victory on Time',
@@ -479,6 +605,9 @@ export class ChessGame {
       evalWhiteCp: this.evalWhiteCp,
       mateIn: this.mateIn,
       canUndo: this.rules.getMoveCount() > 0 && !this.isAiThinking,
+      hintCredits: this.hintCredits,
+      isHintBusy: this._isHintBusy,
+      hasActiveHint: Boolean(this.hintMove),
     });
   }
 
@@ -489,6 +618,10 @@ export class ChessGame {
 
   dispose() {
     clearInterval(this._clockTimer);
+    this._unsubscribeCgSettings();
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('visibilitychange', this._onVisibilityChange);
+    }
     this.ai.dispose();
     this.scene.dispose();
   }

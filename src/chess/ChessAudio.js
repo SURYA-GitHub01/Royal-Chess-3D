@@ -7,11 +7,12 @@ export class ChessAudio {
   constructor() {
     this.ctx = null;
     this.muted = false;
+    this.forceMuted = false;
     this._noiseBuffer = null;
   }
 
   _ensureCtx() {
-    if (this.muted) return null;
+    if (this.muted || this.forceMuted) return null;
     if (!this.ctx) {
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       if (!AudioCtx) return null;
@@ -35,6 +36,10 @@ export class ChessAudio {
 
   setMuted(muted) {
     this.muted = !!muted;
+  }
+
+  setForceMuted(forceMuted) {
+    this.forceMuted = !!forceMuted;
   }
 
   isMuted() {

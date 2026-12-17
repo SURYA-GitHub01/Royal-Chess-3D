@@ -20,6 +20,7 @@ export class ChessUI {
     this.drawerOpen = false;
     this.toolsOpen = false;
     this.hasStarted = false;
+    this._toastTimer = null;
     this.el = {
       loader: document.getElementById('loader-overlay'),
       loaderBar: document.getElementById('loader-bar-fill'),
@@ -68,6 +69,7 @@ export class ChessUI {
       gameOverTitle: document.getElementById('game-over-title'),
       gameOverSubtitle: document.getElementById('game-over-subtitle'),
       gameOverMoves: document.getElementById('game-over-moves'),
+      statusToast: document.getElementById('status-toast'),
     };
 
     this._bindEvents();
@@ -224,7 +226,19 @@ export class ChessUI {
 
   setHintLoading(loading) {
     this.el.btnHint.disabled = loading;
-    this.el.btnHint.textContent = loading ? '…' : 'Hint';
+    if (loading) {
+      this.el.btnHint.textContent = '…';
+    }
+  }
+
+  showToast(message, durationMs = 2600) {
+    if (!this.el.statusToast) return;
+    clearTimeout(this._toastTimer);
+    this.el.statusToast.textContent = message;
+    this.el.statusToast.classList.remove('hidden');
+    this._toastTimer = setTimeout(() => {
+      this.el.statusToast?.classList.add('hidden');
+    }, durationMs);
   }
 
   showPromotion(color) {
@@ -368,7 +382,25 @@ export class ChessUI {
 
     this.updateClocks(state.clocks, state.turn, state.timed);
     this.el.btnUndo.disabled = !state.hasStarted || !state.canUndo;
-    this.el.btnHint.disabled = !state.hasStarted || state.isGameOver || state.isAiThinking;
+
+    const hintCredits = state.hintCredits ?? 0;
+    const isHintBusy = Boolean(state.isHintBusy);
+    this.el.btnHint.classList.toggle('hint-ad', hintCredits <= 0);
+    if (isHintBusy) {
+      this.el.btnHint.textContent = '…';
+    } else if (hintCredits > 0) {
+      this.el.btnHint.textContent = `Hint (${hintCredits})`;
+      this.el.btnHint.title = `Show Best Move Hint (${hintCredits} left)`;
+    } else {
+      this.el.btnHint.textContent = 'Hint (Ad)';
+      this.el.btnHint.title = 'Watch Ad to Redeem 1 Hint';
+    }
+    this.el.btnHint.disabled =
+      !state.hasStarted ||
+      state.isGameOver ||
+      state.isAiThinking ||
+      isHintBusy ||
+      Boolean(state.hasActiveHint);
 
     const moveCounter = hist.length > 0 ? ` (${Math.ceil(hist.length / 2)})` : '';
     this.el.btnDetails.textContent = `Match Info${moveCounter}`;

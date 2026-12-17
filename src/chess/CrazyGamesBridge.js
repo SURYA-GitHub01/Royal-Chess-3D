@@ -81,4 +81,108 @@ export class CrazyGamesBridge {
       // Ignore
     }
   }
+
+  getSavedItem(key) {
+    const sdk = this._getSdk();
+    if (this._initialized && sdk?.data && typeof sdk.data.getItem === 'function') {
+      try {
+        const val = sdk.data.getItem(key);
+        if (val !== null && val !== undefined) return val;
+      } catch {
+        // Ignore if Progress Save toggle is disabled or unavailable
+      }
+    }
+    try {
+      return window.localStorage.getItem(key);
+    } catch {
+      return null;
+    }
+  }
+
+  setSavedItem(key, value) {
+    const str = String(value);
+    const sdk = this._getSdk();
+    if (this._initialized && sdk?.data && typeof sdk.data.setItem === 'function') {
+      try {
+        sdk.data.setItem(key, str);
+        return;
+      } catch {
+        // Fall back to localStorage if Progress Save toggle is disabled or unavailable
+      }
+    }
+    try {
+      window.localStorage.setItem(key, str);
+    } catch {
+      // Ignore sandboxed storage restrictions
+    }
+  }
+
+  isAudioMutedByPlatform() {
+    const sdk = this._getSdk();
+    try {
+      return Boolean(sdk?.game?.settings?.muteAudio);
+    } catch {
+      return false;
+    }
+  }
+
+  onSettingsChange(callback) {
+    const sdk = this._getSdk();
+    if (!sdk?.game || typeof sdk.game.addSettingsChangeListener !== 'function') {
+      return () => {};
+    }
+    const listener = (settings) => callback?.(settings || {});
+    try {
+      sdk.game.addSettingsChangeListener(listener);
+      return () => {
+        try {
+          sdk.game.removeSettingsChangeListener?.(listener);
+        } catch {
+          // Ignore
+        }
+      };
+    } catch {
+      return () => {};
+    }
+  }
+
+  async requestRewardedAd({ onStart, onEnd } = {}) {
+    await this.init();
+    const sdk = this._getSdk();
+    if (!sdk?.ad || typeof sdk.ad.requestAd !== 'function') {
+      return { rewarded: false, reason: 'unavailable' };
+    }
+
+    const wasPlaying = this._isPlaying;
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = (result) => {
+        if (settled) return;
+        settled = true;
+        try {
+          onEnd?.();
+        } finally {
+          if (wasPlaying) this.gameplayStart();
+          resolve(result);
+        }
+      };
+
+      try {
+        sdk.ad.requestAd('rewarded', {
+          adStarted: () => {
+            if (wasPlaying) this.gameplayStop();
+            onStart?.();
+          },
+          adFinished: () => {
+            finish({ rewarded: true });
+          },
+          adError: (error) => {
+            finish({ rewarded: false, reason: error?.code || 'error' });
+          },
+        });
+      } catch {
+        finish({ rewarded: false, reason: 'error' });
+      }
+    });
+  }
 }

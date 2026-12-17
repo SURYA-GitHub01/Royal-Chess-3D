@@ -124,15 +124,15 @@ export class ChessScene {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.container.appendChild(this.renderer.domElement);
 
-    this.camera = new THREE.PerspectiveCamera(36, width / height, 0.25, 65);
-    this.camera.position.set(0, 5.75, -6.45);
+    this.camera = new THREE.PerspectiveCamera(36, width / height, 0.25, 85);
+    this.camera.position.set(0, 7.3, -8.3);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
     this.controls.enablePan = false;
     this.controls.minDistance = 4.0;
-    this.controls.maxDistance = 13.0;
+    this.controls.maxDistance = 16.0;
     this.controls.minPolarAngle = 0.08;
     this.controls.maxPolarAngle = Math.PI * 0.445;
     this.controls.target.set(0, 0.24, 0);
@@ -141,7 +141,7 @@ export class ChessScene {
 
   _initLighting() {
     this.scene.background = new THREE.Color('#1a1715');
-    this.scene.fog = new THREE.Fog('#1a1715', 22, 46);
+    this.scene.fog = new THREE.Fog('#1a1715', 32, 68);
 
     // Even diffused fill so squares and piece details stay clear with zero specular washout
     const hemi = new THREE.HemisphereLight('#f7f2eb', '#4d4036', 0.92);
@@ -390,7 +390,7 @@ export class ChessScene {
         }
       },
       (err) => {
-        console.error('Failed to load chess_set_2k.gltf:', err);
+        console.error('Failed to load chess_set_1k.gltf:', err);
         this.onReady();
       },
     );
@@ -1091,21 +1091,64 @@ export class ChessScene {
     const aspect = Math.max(0.38, w / Math.max(1, h));
     const sign = orientation === 'w' ? -1 : 1;
 
-    // Automatically widen FOV and pull back on narrow portrait phones so a-h files fit edge-to-edge
-    const fov = aspect < 1 ? Math.min(56, 36 / Math.pow(aspect, 0.48)) : 36;
-    const halfHorizTan = Math.tan(THREE.MathUtils.degToRad(fov * 0.5)) * aspect;
-    const baseVec =
-      preset === 'top'
-        ? new THREE.Vector3(0, 8.9, sign * 0.38)
-        : preset === 'angled'
-          ? new THREE.Vector3(-sign * 3.4, 4.9, sign * 5.9)
-          : new THREE.Vector3(0, 5.75, sign * 6.45);
+    // Widen FOV slightly on portrait viewports, then solve distance so the full board & pieces fit cleanly
+    const fov = aspect < 1 ? Math.min(54, 36 / Math.pow(aspect, 0.44)) : 36;
+    const tanHalfY = Math.tan(THREE.MathUtils.degToRad(fov * 0.5));
+    const tanHalfX = tanHalfY * aspect;
 
-    const requiredDist = 3.65 / Math.max(0.15, halfHorizTan);
-    const distMult = aspect < 1 ? Math.max(1.0, Math.min(2.1, requiredDist / baseVec.length())) : 1.0;
-    const endPos = baseVec.multiplyScalar(distMult);
     const endTarget = new THREE.Vector3(0, 0.24, 0);
-    return { fov, endPos, endTarget, maxDist: Math.max(13.0, endPos.length() * 1.45) };
+    const basePos =
+      preset === 'top'
+        ? new THREE.Vector3(0, 9.6, sign * 0.42)
+        : preset === 'angled'
+          ? new THREE.Vector3(-sign * 3.8, 5.5, sign * 6.6)
+          : new THREE.Vector3(0, 7.1, sign * 8.0);
+
+    const offset = basePos.clone().sub(endTarget);
+    const baseDist = offset.length();
+    const dir = offset.clone().normalize();
+    const forward = dir.clone().negate();
+    const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0)).normalize();
+    const up = new THREE.Vector3().crossVectors(right, forward).normalize();
+
+    const frameBounds = [
+      new THREE.Vector3(-3.42, 0.14, -3.42),
+      new THREE.Vector3(3.42, 0.14, -3.42),
+      new THREE.Vector3(-3.42, 0.14, 3.42),
+      new THREE.Vector3(3.42, 0.14, 3.42),
+      new THREE.Vector3(-2.55, 1.35, -2.55),
+      new THREE.Vector3(2.55, 1.35, -2.55),
+      new THREE.Vector3(-2.55, 1.35, 2.55),
+      new THREE.Vector3(2.55, 1.35, 2.55),
+    ];
+
+    const maxSafeX = aspect < 1 ? 0.92 : 0.88;
+    const minSafeY = -0.82;
+    const maxSafeY = aspect < 1 ? 0.72 : 0.74;
+
+    const fitsAtScale = (scale) => {
+      const camPos = endTarget.clone().addScaledVector(dir, baseDist * scale);
+      for (const p of frameBounds) {
+        const d = p.clone().sub(camPos);
+        const cz = d.dot(forward);
+        if (cz <= 0.1) return false;
+        const nx = Math.abs(d.dot(right) / (cz * tanHalfX));
+        const ny = d.dot(up) / (cz * tanHalfY);
+        if (nx > maxSafeX || ny < minSafeY || ny > maxSafeY) return false;
+      }
+      return true;
+    };
+
+    let lo = 1.0;
+    let hi = 4.0;
+    for (let i = 0; i < 18; i++) {
+      const mid = (lo + hi) * 0.5;
+      if (fitsAtScale(mid)) hi = mid;
+      else lo = mid;
+    }
+
+    const endPos = endTarget.clone().addScaledVector(dir, baseDist * hi);
+    return { fov, endPos, endTarget, maxDist: Math.max(16.0, endPos.length() * 1.5) };
   }
 
   setCameraView(orientation = this.orientation, preset = this.cameraPreset, immediate = false) {
@@ -1232,10 +1275,15 @@ export class ChessScene {
       this.renderer.setSize(w, h);
     };
 
+    this._onContextMenu = (e) => {
+      e.preventDefault();
+    };
+
     dom.addEventListener('pointerdown', this._onPointerDown);
     dom.addEventListener('pointerup', this._onPointerUp);
     dom.addEventListener('pointercancel', this._onPointerCancel);
     dom.addEventListener('pointermove', this._onPointerMove);
+    dom.addEventListener('contextmenu', this._onContextMenu);
     window.addEventListener('resize', this._onResize);
   }
 
@@ -1360,6 +1408,7 @@ export class ChessScene {
     dom.removeEventListener('pointerup', this._onPointerUp);
     dom.removeEventListener('pointercancel', this._onPointerCancel);
     dom.removeEventListener('pointermove', this._onPointerMove);
+    dom.removeEventListener('contextmenu', this._onContextMenu);
     window.removeEventListener('resize', this._onResize);
     this.controls.dispose();
     this.renderer.dispose();
