@@ -49,6 +49,8 @@ export class ChessScene {
     this.raycaster = new THREE.Raycaster();
     this.pointer = new THREE.Vector2();
     this.pointerDownPos = { x: 0, y: 0 };
+    this.activePointers = new Set();
+    this._wasMultiTouch = false;
 
     /** @type {Map<string, { geometries: THREE.BufferGeometry[], side: 'w'|'b' }>} */
     this.prototypes = new Map();
@@ -183,9 +185,9 @@ export class ChessScene {
       return tex;
     };
 
-    const woodDiff = loadWoodTex('/textures/chess/dark_wood_diff_1k.jpg', true);
-    const woodNor = loadWoodTex('/textures/chess/dark_wood_nor_gl_1k.jpg', false);
-    const woodRough = loadWoodTex('/textures/chess/dark_wood_rough_1k.jpg', false);
+    const woodDiff = loadWoodTex('./textures/chess/dark_wood_diff_1k.jpg', true);
+    const woodNor = loadWoodTex('./textures/chess/dark_wood_nor_gl_1k.jpg', false);
+    const woodRough = loadWoodTex('./textures/chess/dark_wood_rough_1k.jpg', false);
 
     // Matte-satin walnut tabletop (no harsh glare)
     const tableGeo = new THREE.BoxGeometry(15.2, 0.42, 11.4);
@@ -361,7 +363,7 @@ export class ChessScene {
   _loadAssets() {
     const hdrLoader = new HDRLoader();
     hdrLoader.load(
-      '/textures/chess/wooden_lounge_1k.hdr',
+      './textures/chess/wooden_lounge_1k.hdr',
       (hdrTex) => {
         if (this._disposed) return;
         hdrTex.mapping = THREE.EquirectangularReflectionMapping;
@@ -376,7 +378,7 @@ export class ChessScene {
 
     const gltfLoader = new GLTFLoader();
     gltfLoader.load(
-      '/models/chess_set/chess_set_2k.gltf',
+      './models/chess_set/chess_set_1k.gltf',
       (gltf) => {
         if (this._disposed) return;
         this._extractChessSet(gltf);
@@ -1083,21 +1085,36 @@ export class ChessScene {
     }
   }
 
+  _getResponsiveCameraConfig(orientation, preset) {
+    const w = this.container.clientWidth || window.innerWidth;
+    const h = this.container.clientHeight || window.innerHeight;
+    const aspect = Math.max(0.38, w / Math.max(1, h));
+    const sign = orientation === 'w' ? -1 : 1;
+
+    // Automatically widen FOV and pull back on narrow portrait phones so a-h files fit edge-to-edge
+    const fov = aspect < 1 ? Math.min(56, 36 / Math.pow(aspect, 0.48)) : 36;
+    const halfHorizTan = Math.tan(THREE.MathUtils.degToRad(fov * 0.5)) * aspect;
+    const baseVec =
+      preset === 'top'
+        ? new THREE.Vector3(0, 8.9, sign * 0.38)
+        : preset === 'angled'
+          ? new THREE.Vector3(-sign * 3.4, 4.9, sign * 5.9)
+          : new THREE.Vector3(0, 5.75, sign * 6.45);
+
+    const requiredDist = 3.65 / Math.max(0.15, halfHorizTan);
+    const distMult = aspect < 1 ? Math.max(1.0, Math.min(2.1, requiredDist / baseVec.length())) : 1.0;
+    const endPos = baseVec.multiplyScalar(distMult);
+    const endTarget = new THREE.Vector3(0, 0.24, 0);
+    return { fov, endPos, endTarget, maxDist: Math.max(13.0, endPos.length() * 1.45) };
+  }
+
   setCameraView(orientation = this.orientation, preset = this.cameraPreset, immediate = false) {
     this.orientation = orientation;
     this.cameraPreset = preset;
-    const sign = orientation === 'w' ? -1 : 1;
-
-    let endPos;
-    const endTarget = new THREE.Vector3(0, 0.24, 0);
-
-    if (preset === 'top') {
-      endPos = new THREE.Vector3(0, 8.9, sign * 0.38);
-    } else if (preset === 'angled') {
-      endPos = new THREE.Vector3(-sign * 3.4, 4.9, sign * 5.9);
-    } else {
-      endPos = new THREE.Vector3(0, 5.75, sign * 6.45);
-    }
+    const { fov, endPos, endTarget, maxDist } = this._getResponsiveCameraConfig(orientation, preset);
+    this.camera.fov = fov;
+    this.camera.updateProjectionMatrix();
+    this.controls.maxDistance = maxDist;
 
     if (immediate) {
       this.camera.position.copy(endPos);
@@ -1144,21 +1161,43 @@ export class ChessScene {
     const dom = this.renderer.domElement;
 
     this._onPointerDown = (e) => {
-      this.pointerDownPos = { x: e.clientX, y: e.clientY };
+      this.activePointers.add(e.pointerId);
+      if (this.activePointers.size > 1) {
+        this._wasMultiTouch = true;
+      } else if (this.activePointers.size === 1) {
+        this._wasMultiTouch = false;
+        this.pointerDownPos = { x: e.clientX, y: e.clientY };
+      }
+      if (e.pointerType !== 'mouse') {
+        this.hoverRingMesh.visible = false;
+      }
     };
 
     this._onPointerUp = (e) => {
-      if (e.button !== 0) return;
+      const wasMulti = this._wasMultiTouch;
+      this.activePointers.delete(e.pointerId);
+      if (this.activePointers.size === 0) {
+        this._wasMultiTouch = false;
+      }
+      if (wasMulti) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
       const dx = e.clientX - this.pointerDownPos.x;
       const dy = e.clientY - this.pointerDownPos.y;
-      if (dx * dx + dy * dy > 36) return;
+      if (dx * dx + dy * dy > 49) return;
       const sq = this._getSquareFromClientCoords(e.clientX, e.clientY);
       if (sq) {
         this.onSquareClick(sq);
       }
     };
 
+    this._onPointerCancel = (e) => {
+      this.activePointers.delete(e.pointerId);
+      if (this.activePointers.size === 0) this._wasMultiTouch = false;
+      this.hoverRingMesh.visible = false;
+    };
+
     this._onPointerMove = (e) => {
+      if (e.pointerType !== 'mouse') return;
       const sq = this._getSquareFromClientCoords(e.clientX, e.clientY);
       if (sq !== this.hoveredSquare) {
         this.hoveredSquare = sq;
@@ -1179,12 +1218,23 @@ export class ChessScene {
       const w = this.container.clientWidth || window.innerWidth;
       const h = this.container.clientHeight || window.innerHeight;
       this.camera.aspect = w / h;
+      if (!this.cameraTween) {
+        const { fov, endPos, maxDist } = this._getResponsiveCameraConfig(
+          this.orientation,
+          this.cameraPreset,
+        );
+        this.camera.fov = fov;
+        this.camera.position.copy(endPos);
+        this.controls.maxDistance = maxDist;
+        this.controls.update();
+      }
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(w, h);
     };
 
     dom.addEventListener('pointerdown', this._onPointerDown);
     dom.addEventListener('pointerup', this._onPointerUp);
+    dom.addEventListener('pointercancel', this._onPointerCancel);
     dom.addEventListener('pointermove', this._onPointerMove);
     window.addEventListener('resize', this._onResize);
   }
@@ -1308,6 +1358,7 @@ export class ChessScene {
     const dom = this.renderer.domElement;
     dom.removeEventListener('pointerdown', this._onPointerDown);
     dom.removeEventListener('pointerup', this._onPointerUp);
+    dom.removeEventListener('pointercancel', this._onPointerCancel);
     dom.removeEventListener('pointermove', this._onPointerMove);
     window.removeEventListener('resize', this._onResize);
     this.controls.dispose();

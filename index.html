@@ -2,9 +2,10 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <title>Royal Chess 3D</title>
-    <link rel="stylesheet" href="/styles/main.css" />
+    <link rel="stylesheet" href="./styles/main.css" />
+    <script async src="https://sdk.crazygames.com/crazygames-sdk-v3.js"></script>
   </head>
   <body>
     <div id="chess-viewport"></div>
@@ -35,18 +36,23 @@
       <div class="top-controls">
         <button id="btn-undo" class="btn-chip" title="Undo Last Move" disabled>Undo</button>
         <button id="btn-hint" class="btn-chip btn-teal" title="Show Best Move Hint" disabled>Hint</button>
-        <label class="select-wrap" title="Board &amp; Piece Material">
-          <select id="theme-select">
-            <option value="marble" selected>Marble</option>
-            <option value="wood">Wood</option>
-            <option value="obsidian">Obsidian &amp; Gold</option>
-          </select>
-        </label>
-        <button id="btn-camera" class="btn-chip" title="Cycle Camera Angle">View: Player</button>
-        <button id="btn-flip" class="btn-chip" title="Flip Board Perspective">Flip</button>
-        <button id="btn-mute" class="btn-chip" title="Toggle Sound Effects">Sound: On</button>
-        <button id="btn-details" class="btn-chip" title="Show Move History &amp; Clocks">Match Info</button>
-        <button id="btn-new-game" class="btn-primary">New Game</button>
+
+        <div id="secondary-controls" class="secondary-controls">
+          <label class="select-wrap" title="Board &amp; Piece Material">
+            <select id="theme-select">
+              <option value="marble" selected>Marble</option>
+              <option value="wood">Wood</option>
+              <option value="obsidian">Obsidian &amp; Gold</option>
+            </select>
+          </label>
+          <button id="btn-camera" class="btn-chip" title="Cycle Camera Angle">View: Player</button>
+          <button id="btn-flip" class="btn-chip" title="Flip Board Perspective">Flip</button>
+          <button id="btn-mute" class="btn-chip" title="Toggle Sound Effects">Sound: On</button>
+          <button id="btn-details" class="btn-chip" title="Show Move History &amp; Clocks">Match Info</button>
+        </div>
+
+        <button id="btn-mobile-tools" class="btn-chip btn-tools-toggle" title="Board &amp; Match Tools">☰</button>
+        <button id="btn-new-game" class="btn-primary">New</button>
       </div>
     </header>
 
@@ -84,10 +90,10 @@
       <div class="moves-section">
         <div class="section-header">
           <span>Moves</span>
-          <span class="drag-tip">Drag to Orbit · Scroll to Zoom</span>
+          <span class="drag-tip">Drag to Orbit · Pinch to Zoom</span>
         </div>
         <div id="move-list" class="move-list">
-          <div class="move-empty">Click any piece to begin…</div>
+          <div class="move-empty">Tap any piece to begin…</div>
         </div>
       </div>
 
@@ -135,7 +141,7 @@
           <div class="modal-group">
             <span class="modal-label">Play As</span>
             <div class="seg-row three-col">
-              <button class="seg-btn" data-side="w">White</button>
+              <button class="seg-btn active" data-side="w">White</button>
               <button class="seg-btn" data-side="random">Random</button>
               <button class="seg-btn" data-side="b">Black</button>
             </div>
@@ -181,6 +187,6 @@
       </div>
     </div>
 
-    <script type="module" src="/src/main.js"></script>
+    <script type="module" src="./src/main.js"></script>
   </body>
 </html>

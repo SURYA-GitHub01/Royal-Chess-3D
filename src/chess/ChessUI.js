@@ -18,6 +18,7 @@ export class ChessUI {
   constructor(callbacks) {
     this.cb = callbacks;
     this.drawerOpen = false;
+    this.toolsOpen = false;
     this.hasStarted = false;
     this.el = {
       loader: document.getElementById('loader-overlay'),
@@ -28,6 +29,9 @@ export class ChessUI {
       miniClockPill: document.getElementById('mini-clock-pill'),
       miniClockW: document.getElementById('mini-clock-w'),
       miniClockB: document.getElementById('mini-clock-b'),
+
+      secondaryControls: document.getElementById('secondary-controls'),
+      btnMobileTools: document.getElementById('btn-mobile-tools'),
 
       matchDrawer: document.getElementById('match-drawer'),
       btnDetails: document.getElementById('btn-details'),
@@ -82,15 +86,32 @@ export class ChessUI {
     this.el.themeSelect.addEventListener('change', (e) => this.cb.onThemeChange(e.target.value));
 
     this.el.btnDetails.addEventListener('click', () => {
+      this.setToolsOpen(false);
       this.setDrawerOpen(!this.drawerOpen);
     });
     this.el.btnCloseDrawer.addEventListener('click', () => {
       this.setDrawerOpen(false);
     });
 
+    this.el.btnMobileTools.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.setToolsOpen(!this.toolsOpen);
+    });
+
+    document.addEventListener('click', (e) => {
+      if (
+        this.toolsOpen &&
+        !this.el.secondaryControls.contains(e.target) &&
+        e.target !== this.el.btnMobileTools
+      ) {
+        this.setToolsOpen(false);
+      }
+    });
+
     window.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && this.drawerOpen) {
-        this.setDrawerOpen(false);
+      if (e.key === 'Escape') {
+        if (this.drawerOpen) this.setDrawerOpen(false);
+        if (this.toolsOpen) this.setToolsOpen(false);
       }
     });
 
@@ -117,10 +138,15 @@ export class ChessUI {
     timeBtns.forEach((btn) => btn.addEventListener('click', () => activateGroup(timeBtns, btn)));
 
     this.el.btnNewGame.addEventListener('click', () => {
+      this.setToolsOpen(false);
+      this.cb.onMenuOpen?.();
       this.showModeSelect(this.hasStarted);
     });
     this.el.ngCancelBtn.addEventListener('click', () => {
-      if (this.hasStarted) this.hideModeSelect();
+      if (this.hasStarted) {
+        this.hideModeSelect();
+        this.cb.onMenuClose?.();
+      }
     });
 
     document.getElementById('ng-start').addEventListener('click', () => {
@@ -159,6 +185,12 @@ export class ChessUI {
 
   hideModeSelect() {
     this.el.newGameModal.classList.add('hidden');
+  }
+
+  setToolsOpen(open) {
+    this.toolsOpen = !!open;
+    this.el.secondaryControls.classList.toggle('open', this.toolsOpen);
+    this.el.btnMobileTools.classList.toggle('active', this.toolsOpen);
   }
 
   setDrawerOpen(open) {

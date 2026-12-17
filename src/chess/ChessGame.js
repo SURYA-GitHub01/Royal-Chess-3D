@@ -3,6 +3,7 @@ import { ChessAIEngine, DIFFICULTY_PRESETS } from './ChessAI.js';
 import { ChessAudio } from './ChessAudio.js';
 import { ChessScene } from './ChessScene.js';
 import { ChessUI } from './ChessUI.js';
+import { CrazyGamesBridge } from './CrazyGamesBridge.js';
 
 const TIME_CONTROLS = {
   untimed: { label: 'No Timer', seconds: 0, increment: 0 },
@@ -19,6 +20,8 @@ export class ChessGame {
     this.rules = new ChessRules();
     this.ai = new ChessAIEngine();
     this.audio = new ChessAudio();
+    this.cg = new CrazyGamesBridge();
+    this.cg.loadingStart();
 
     this.mode = 'ai'; // 'ai' or 'local'
     this.playerColor = 'w'; // In 'ai' mode, human side
@@ -61,6 +64,12 @@ export class ChessGame {
       onToggleMute: () => this.toggleMute(),
       onResign: () => this.resign(),
       onChoosePromotion: (pieceType) => this._completePromotion(pieceType),
+      onMenuOpen: () => this.cg.gameplayStop(),
+      onMenuClose: () => {
+        if (this.hasStarted && !this.rules.getStatus().isGameOver && !this._timeoutWinner) {
+          this.cg.gameplayStart();
+        }
+      },
     });
 
     this._startClockLoop();
@@ -71,6 +80,7 @@ export class ChessGame {
     this.isReady = true;
     this.scene.syncFromRules(this.rules);
     this.scene.setCameraView('w', 'angled', true);
+    this.cg.loadingStop();
     this.ui.hideLoader();
     this.ui.showModeSelect(false);
     this._refreshAll();
@@ -115,6 +125,7 @@ export class ChessGame {
     this.ui.hideModeSelect();
     this.ui.hideGameOver();
     this.ui.hidePromotion();
+    this.cg.gameplayStart();
     this._refreshAll();
     this._maybeTriggerAiTurn(600);
   }
@@ -360,6 +371,7 @@ export class ChessGame {
     const winner = loser === 'w' ? 'b' : 'w';
     this._timeoutWinner = winner;
     this.audio.playGameOver(false);
+    this.cg.gameplayStop();
     this._refreshUI();
     this.ui.showGameOver({
       title: winner === 'w' ? 'White Wins' : 'Black Wins',
@@ -369,11 +381,15 @@ export class ChessGame {
   }
 
   _showStatusGameOver(status) {
+    this.cg.gameplayStop();
     let title = 'Game Over';
     let subtitle = '';
     if (status.isCheckmate) {
       title = status.winner === 'w' ? 'White Wins!' : 'Black Wins!';
       subtitle = 'Checkmate';
+      if (this.mode === 'local' || status.winner === this.playerColor) {
+        this.cg.happytime();
+      }
     } else if (status.reason === 'stalemate') {
       title = 'Draw';
       subtitle = 'Stalemate — no legal moves';
