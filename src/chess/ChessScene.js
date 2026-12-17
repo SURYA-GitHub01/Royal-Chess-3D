@@ -381,7 +381,11 @@ export class ChessScene {
       './models/chess_set/chess_set_1k.gltf',
       (gltf) => {
         if (this._disposed) return;
-        this._extractChessSet(gltf);
+        try {
+          this._extractChessSet(gltf);
+        } catch (err) {
+          console.error('Failed to initialize chess_set_1k.gltf:', err);
+        }
         this.onReady();
       },
       (xhr) => {

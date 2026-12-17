@@ -139,8 +139,12 @@ export class ChessGame {
 
   _handleSceneReady() {
     this.isReady = true;
-    this.scene.syncFromRules(this.rules);
-    this.scene.setCameraView('w', 'angled', true);
+    try {
+      this.scene.syncFromRules(this.rules);
+      this.scene.setCameraView('w', 'angled', true);
+    } catch (err) {
+      console.error('Scene setup error:', err);
+    }
     this.cg.loadingStop();
     this.ui.hideLoader();
     this.ui.showModeSelect(false);

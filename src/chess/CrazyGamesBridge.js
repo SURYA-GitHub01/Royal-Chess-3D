@@ -6,6 +6,7 @@ export class CrazyGamesBridge {
   constructor() {
     this._initialized = false;
     this._isPlaying = false;
+    this._loadingStopped = false;
     this._initPromise = null;
   }
 
@@ -13,18 +14,32 @@ export class CrazyGamesBridge {
     return typeof window !== 'undefined' ? window.CrazyGames?.SDK : null;
   }
 
+  async _waitForSdk(timeoutMs = 3000) {
+    if (this._getSdk()) return this._getSdk();
+    if (typeof document === 'undefined') return null;
+
+    const start = Date.now();
+    while (!this._getSdk() && Date.now() - start < timeoutMs) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    return this._getSdk();
+  }
+
   async init() {
     if (this._initialized) return;
     if (this._initPromise) return this._initPromise;
 
     this._initPromise = (async () => {
-      const sdk = this._getSdk();
-      if (!sdk || typeof sdk.init !== 'function') return;
+      const sdk = await this._waitForSdk();
+      if (!sdk || typeof sdk.init !== 'function') {
+        this._initPromise = null;
+        return;
+      }
       try {
         await sdk.init();
         this._initialized = true;
       } catch {
-        // Ignore outside CrazyGames environment
+        this._initPromise = null;
       }
     })();
 
@@ -33,6 +48,7 @@ export class CrazyGamesBridge {
 
   async loadingStart() {
     await this.init();
+    if (this._loadingStopped) return;
     const sdk = this._getSdk();
     try {
       sdk?.game?.loadingStart?.();
@@ -42,6 +58,7 @@ export class CrazyGamesBridge {
   }
 
   async loadingStop() {
+    this._loadingStopped = true;
     await this.init();
     const sdk = this._getSdk();
     try {
