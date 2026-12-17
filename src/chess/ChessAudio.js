@@ -1,0 +1,135 @@
+/**
+ * Synthesized Web Audio sound effects for tactile wooden/marble chess interactions.
+ * Produces crisp, zero-latency acoustic thocks, captures, castling, and check chimes
+ * without external audio assets.
+ */
+export class ChessAudio {
+  constructor() {
+    this.ctx = null;
+    this.muted = false;
+    this._noiseBuffer = null;
+  }
+
+  _ensureCtx() {
+    if (this.muted) return null;
+    if (!this.ctx) {
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      if (!AudioCtx) return null;
+      this.ctx = new AudioCtx();
+    }
+    if (this.ctx.state === 'suspended') {
+      this.ctx.resume().catch(() => {});
+    }
+    if (!this._noiseBuffer && this.ctx) {
+      const sr = this.ctx.sampleRate;
+      const len = Math.floor(sr * 0.08);
+      const buf = this.ctx.createBuffer(1, len, sr);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        data[i] = (Math.random() * 2 - 1) * Math.exp(-i / (sr * 0.012));
+      }
+      this._noiseBuffer = buf;
+    }
+    return this.ctx;
+  }
+
+  setMuted(muted) {
+    this.muted = !!muted;
+  }
+
+  isMuted() {
+    return this.muted;
+  }
+
+  _playWoodImpact(timeOffset = 0, pitch = 175, gainAmount = 0.24, bright = 1100) {
+    const ctx = this._ensureCtx();
+    if (!ctx) return;
+    const t = ctx.currentTime + timeOffset;
+
+    // Resonant hardwood/marble thock body
+    const osc = ctx.createOscillator();
+    const oscGain = ctx.createGain();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(pitch * 1.45, t);
+    osc.frequency.exponentialRampToValueAtTime(Math.max(55, pitch * 0.58), t + 0.055);
+    oscGain.gain.setValueAtTime(gainAmount, t);
+    oscGain.gain.exponentialRampToValueAtTime(0.001, t + 0.09);
+    osc.connect(oscGain);
+    oscGain.connect(ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.095);
+
+    // Crisp click transient
+    if (this._noiseBuffer) {
+      const noise = ctx.createBufferSource();
+      noise.buffer = this._noiseBuffer;
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(bright, t);
+      filter.Q.setValueAtTime(1.8, t);
+      const nGain = ctx.createGain();
+      nGain.gain.setValueAtTime(gainAmount * 0.75, t);
+      nGain.gain.exponentialRampToValueAtTime(0.001, t + 0.045);
+      noise.connect(filter);
+      filter.connect(nGain);
+      nGain.connect(ctx.destination);
+      noise.start(t);
+    }
+  }
+
+  playSelect() {
+    this._playWoodImpact(0, 320, 0.075, 1900);
+  }
+
+  playMove() {
+    this._playWoodImpact(0, 178, 0.26, 1250);
+  }
+
+  playCapture() {
+    this._playWoodImpact(0, 215, 0.28, 1750);
+    this._playWoodImpact(0.042, 138, 0.22, 950);
+  }
+
+  playCastle() {
+    this._playWoodImpact(0, 172, 0.22, 1200);
+    this._playWoodImpact(0.095, 196, 0.24, 1350);
+  }
+
+  playCheck() {
+    const ctx = this._ensureCtx();
+    if (!ctx) return;
+    const t = ctx.currentTime + 0.06;
+    const osc = ctx.createOscillator();
+    const g = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(587.33, t); // D5
+    osc.frequency.exponentialRampToValueAtTime(440, t + 0.28);
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.11, t + 0.02);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.34);
+    osc.connect(g);
+    g.connect(ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.35);
+  }
+
+  playGameOver(didPlayerWin) {
+    const ctx = this._ensureCtx();
+    if (!ctx) return;
+    const notes = didPlayerWin ? [523.25, 659.25, 783.99, 1046.5] : [392.0, 349.23, 293.66];
+    notes.forEach((freq, idx) => {
+      const t = ctx.currentTime + idx * 0.09;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.11, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.45);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.46);
+    });
+  }
+}

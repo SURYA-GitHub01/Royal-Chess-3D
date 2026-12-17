@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Royal Chess 3D</title>
+    <link rel="stylesheet" href="/styles/main.css" />
+  </head>
+  <body>
+    <div id="chess-viewport"></div>
+
+    <!-- Loading Overlay -->
+    <div id="loader-overlay" class="loader-overlay">
+      <div class="loader-card">
+        <div class="loader-crown">♔</div>
+        <h1>ROYAL CHESS 3D</h1>
+        <p>Loading chess set…</p>
+        <div class="loader-track">
+          <div id="loader-bar-fill" class="loader-fill"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Compact Floating Top Header -->
+    <header class="top-bar glass-panel">
+      <div class="brand-group">
+        <span class="brand-crown">♛</span>
+        <span class="brand-title">ROYAL CHESS 3D</span>
+        <span id="turn-badge" class="turn-badge">
+          <span id="turn-dot" class="turn-dot white"></span>
+          <span id="turn-text">Choose Mode</span>
+        </span>
+      </div>
+
+      <div class="top-controls">
+        <button id="btn-undo" class="btn-chip" title="Undo Last Move" disabled>Undo</button>
+        <button id="btn-hint" class="btn-chip btn-teal" title="Show Best Move Hint" disabled>Hint</button>
+        <label class="select-wrap" title="Board &amp; Piece Material">
+          <select id="theme-select">
+            <option value="marble" selected>Marble</option>
+            <option value="wood">Wood</option>
+            <option value="obsidian">Obsidian &amp; Gold</option>
+          </select>
+        </label>
+        <button id="btn-camera" class="btn-chip" title="Cycle Camera Angle">View: Player</button>
+        <button id="btn-flip" class="btn-chip" title="Flip Board Perspective">Flip</button>
+        <button id="btn-mute" class="btn-chip" title="Toggle Sound Effects">Sound: On</button>
+        <button id="btn-details" class="btn-chip" title="Show Move History &amp; Clocks">Match Info</button>
+        <button id="btn-new-game" class="btn-primary">New Game</button>
+      </div>
+    </header>
+
+    <!-- Mini Clock Pill (only visible in timed matches) -->
+    <div id="mini-clock-pill" class="mini-clock-pill glass-panel hidden">
+      <div class="mini-clock-side active">
+        <span class="mini-dot white"></span>
+        <span>White</span>
+        <strong id="mini-clock-w">10:00</strong>
+      </div>
+      <span class="mini-sep">·</span>
+      <div class="mini-clock-side">
+        <span class="mini-dot black"></span>
+        <span>Black</span>
+        <strong id="mini-clock-b">10:00</strong>
+      </div>
+    </div>
+
+    <!-- Collapsible Right Match Details Drawer -->
+    <aside id="match-drawer" class="match-drawer glass-panel closed">
+      <div class="drawer-header">
+        <span>Match Details</span>
+        <button id="btn-close-drawer" class="btn-icon" title="Hide Panel">✕</button>
+      </div>
+
+      <div id="top-player-card" class="player-card">
+        <div class="player-meta">
+          <div id="top-player-name" class="player-name">Computer (Black)</div>
+          <div id="top-player-tag" class="player-tag">Medium</div>
+          <div id="top-captured" class="captured-row">—</div>
+        </div>
+        <div id="top-player-clock" class="player-clock">∞</div>
+      </div>
+
+      <div class="moves-section">
+        <div class="section-header">
+          <span>Moves</span>
+          <span class="drag-tip">Drag to Orbit · Scroll to Zoom</span>
+        </div>
+        <div id="move-list" class="move-list">
+          <div class="move-empty">Click any piece to begin…</div>
+        </div>
+      </div>
+
+      <div id="bottom-player-card" class="player-card active-turn">
+        <div class="player-meta">
+          <div id="bottom-player-name" class="player-name">You (White)</div>
+          <div id="bottom-player-tag" class="player-tag">Single Player</div>
+          <div id="bottom-captured" class="captured-row">—</div>
+        </div>
+        <div id="bottom-player-clock" class="player-clock">∞</div>
+      </div>
+
+      <button id="btn-resign" class="btn-action btn-danger">Resign</button>
+    </aside>
+
+    <!-- Bold Simplified Mode Selector -->
+    <div id="new-game-modal" class="modal-backdrop hidden">
+      <div class="modal-card start-card">
+        <div class="start-header">
+          <div class="start-emblem">♔</div>
+          <h2 id="ng-modal-title">ROYAL CHESS 3D</h2>
+        </div>
+
+        <div class="mode-cards">
+          <button class="mode-card active" data-mode="ai">
+            <span class="mode-icon">♔</span>
+            <span class="mode-title">SINGLE PLAYER</span>
+          </button>
+          <button class="mode-card" data-mode="local">
+            <span class="mode-icon">⚔</span>
+            <span class="mode-title">MULTIPLAYER</span>
+          </button>
+        </div>
+
+        <div id="ng-ai-section">
+          <div class="modal-group">
+            <span class="modal-label">Difficulty</span>
+            <div class="seg-row three-col">
+              <button class="seg-btn seg-lg" data-diff="easy">Easy</button>
+              <button class="seg-btn seg-lg active" data-diff="medium">Medium</button>
+              <button class="seg-btn seg-lg" data-diff="hard">Hard</button>
+            </div>
+          </div>
+
+          <div class="modal-group">
+            <span class="modal-label">Play As</span>
+            <div class="seg-row three-col">
+              <button class="seg-btn" data-side="w">White</button>
+              <button class="seg-btn" data-side="random">Random</button>
+              <button class="seg-btn" data-side="b">Black</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="modal-group">
+          <span class="modal-label">Timer</span>
+          <div class="seg-row three-col">
+            <button class="seg-btn active" data-time="untimed">No Timer</button>
+            <button class="seg-btn" data-time="blitz5">5 Min</button>
+            <button class="seg-btn" data-time="rapid10">10 Min</button>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button id="ng-cancel" class="btn-chip hidden">Cancel</button>
+          <button id="ng-start" class="btn-primary btn-start-lg">PLAY NOW</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Pawn Promotion Modal -->
+    <div id="promotion-modal" class="modal-backdrop hidden">
+      <div class="modal-card promo-card">
+        <h2>Promote Pawn</h2>
+        <div id="promotion-options" class="promo-grid"></div>
+      </div>
+    </div>
+
+    <!-- Game Over Modal -->
+    <div id="game-over-modal" class="modal-backdrop hidden">
+      <div class="modal-card game-over-card">
+        <div class="go-trophy">♚</div>
+        <h2 id="game-over-title">White Wins!</h2>
+        <p id="game-over-subtitle" class="go-sub">Checkmate</p>
+        <p id="game-over-moves" class="go-meta">0 moves played</p>
+        <div class="modal-footer centered">
+          <button id="go-rematch" class="btn-primary">Play Again</button>
+          <button id="go-swap" class="btn-chip">Swap Sides</button>
+          <button id="go-review" class="btn-chip">View Board</button>
+        </div>
+      </div>
+    </div>
+
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
