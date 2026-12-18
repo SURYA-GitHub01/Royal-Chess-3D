@@ -269,17 +269,31 @@ export class ChessGame {
       animDuration = this.scene.animateTransition(transition, this.rules);
     }
 
-    // Play realistic touchdown sound timed with piece landing on the board
+    // Play realistic touchdown / battle strike / rebirth sound timed with action
     const { move, status } = transition;
     const activeMatchId = this.matchId;
     const isCap = Boolean(move.captured || move.isCapture() || move.isEnPassant());
-    const landDelayMs = Math.round(animDuration * 720);
+    const landDelayMs = Math.round(
+      isCap ? 930 : transition.promoted ? 480 : animDuration * 720,
+    );
 
     setTimeout(() => {
       if (this.matchId !== activeMatchId) return;
+      if (transition.promoted) {
+        if (isCap) {
+          this.audio.playCapture();
+          setTimeout(() => {
+            if (this.matchId === activeMatchId) this.audio.playPromotion();
+          }, 900);
+        } else {
+          this.audio.playPromotion();
+        }
+      }
       if (status.isGameOver) {
-        if (isCap) this.audio.playCapture();
-        else this.audio.playMove();
+        if (!transition.promoted) {
+          if (isCap) this.audio.playCapture();
+          else this.audio.playMove();
+        }
         const playerWon =
           status.isCheckmate &&
           (this.mode === 'local' || status.winner === this.playerColor);
@@ -287,15 +301,16 @@ export class ChessGame {
           if (this.matchId === activeMatchId) this.audio.playGameOver(playerWon);
         }, 200);
       } else if (status.isCheck) {
-        if (isCap) this.audio.playCapture();
-        else this.audio.playMove();
+        if (!transition.promoted) {
+          if (isCap) this.audio.playCapture();
+          else this.audio.playMove();
+        }
         this.audio.playCheck();
       } else if (move.isKingsideCastle() || move.isQueensideCastle()) {
         this.audio.playCastle();
-      } else if (isCap) {
-        this.audio.playCapture();
-      } else {
-        this.audio.playMove();
+      } else if (!transition.promoted) {
+        if (isCap) this.audio.playCapture();
+        else this.audio.playMove();
       }
     }, landDelayMs);
 

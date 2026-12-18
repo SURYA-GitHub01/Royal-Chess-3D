@@ -91,13 +91,50 @@ export class ChessAudio {
   }
 
   playCapture() {
-    this._playWoodImpact(0, 215, 0.28, 1750);
-    this._playWoodImpact(0.042, 138, 0.22, 950);
+    const ctx = this._ensureCtx();
+    if (!ctx) return;
+    // Crisp metallic blade/mace slash + heavy stone impact
+    const t = ctx.currentTime;
+    const slashOsc = ctx.createOscillator();
+    const slashGain = ctx.createGain();
+    slashOsc.type = 'sawtooth';
+    slashOsc.frequency.setValueAtTime(920, t);
+    slashOsc.frequency.exponentialRampToValueAtTime(240, t + 0.14);
+    slashGain.gain.setValueAtTime(0.001, t);
+    slashGain.gain.linearRampToValueAtTime(0.09, t + 0.018);
+    slashGain.gain.exponentialRampToValueAtTime(0.001, t + 0.16);
+    slashOsc.connect(slashGain);
+    slashGain.connect(ctx.destination);
+    slashOsc.start(t);
+    slashOsc.stop(t + 0.17);
+
+    this._playWoodImpact(0.02, 215, 0.28, 1750);
+    this._playWoodImpact(0.065, 138, 0.22, 950);
   }
 
   playCastle() {
     this._playWoodImpact(0, 172, 0.22, 1200);
     this._playWoodImpact(0.095, 196, 0.24, 1350);
+  }
+
+  playPromotion() {
+    const ctx = this._ensureCtx();
+    if (!ctx) return;
+    const notes = [523.25, 659.25, 783.99, 1046.5, 1318.5];
+    notes.forEach((freq, idx) => {
+      const t = ctx.currentTime + idx * 0.065;
+      const osc = ctx.createOscillator();
+      const g = ctx.createGain();
+      osc.type = idx % 2 === 0 ? 'triangle' : 'sine';
+      osc.frequency.setValueAtTime(freq, t);
+      g.gain.setValueAtTime(0.001, t);
+      g.gain.linearRampToValueAtTime(0.1, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.42);
+      osc.connect(g);
+      g.connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.44);
+    });
   }
 
   playCheck() {

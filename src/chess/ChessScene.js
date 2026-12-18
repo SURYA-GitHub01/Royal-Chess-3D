@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
+import { createWarriorRig } from './WarriorCutBuilder.js';
 
 const WORLD_SCALE = 12;
 const RAW_SQUARE_STEP = 0.05788809061;
@@ -70,6 +71,8 @@ export class ChessScene {
     this.capturedPieces = new Map();
     this.animations = [];
     this.captureEffects = [];
+    this.slashEffects = [];
+    this.rebirthEffects = [];
     this.moveTrails = [];
 
     this.boardGroup = null;
@@ -99,6 +102,25 @@ export class ChessScene {
         metalness: 0.88,
         roughness: 0.24,
         envMapIntensity: 1.15,
+      }),
+      whiteArmor: new THREE.MeshStandardMaterial({
+        color: '#f3dfbc',
+        roughness: 0.36,
+        metalness: 0.16,
+        envMapIntensity: 0.95,
+      }),
+      blackArmor: new THREE.MeshStandardMaterial({
+        color: '#252b38',
+        roughness: 0.28,
+        metalness: 0.42,
+        envMapIntensity: 1.05,
+      }),
+      warriorGlow: new THREE.MeshStandardMaterial({
+        color: '#a8fff3',
+        emissive: '#42f2d6',
+        emissiveIntensity: 1.85,
+        roughness: 0.16,
+        metalness: 0.15,
       }),
     };
     this.baseTextures = {};
@@ -763,6 +785,19 @@ export class ChessScene {
       }
     }
 
+    if (this.materials.whiteArmor && this.materials.blackArmor) {
+      if (themeName === 'wood') {
+        this.materials.whiteArmor.color.set('#fae6c4');
+        this.materials.blackArmor.color.set('#6e3924');
+      } else if (themeName === 'obsidian') {
+        this.materials.whiteArmor.color.set('#e6ca8d');
+        this.materials.blackArmor.color.set('#2c3342');
+      } else {
+        this.materials.whiteArmor.color.set('#f3dfbc');
+        this.materials.blackArmor.color.set('#252b38');
+      }
+    }
+
     if (themeName === 'marble') {
       wMat.map = this.baseTextures.whitePiece.map;
       wMat.normalMap = this.baseTextures.whitePiece.normalMap;
@@ -905,6 +940,7 @@ export class ChessScene {
   syncFromRules(rules) {
     if (this.prototypes.size === 0) return;
 
+    this._cleanupActiveBattles();
     this.animations = [];
     this._clearCaptureEffects();
     this._clearMoveTrails();
@@ -959,6 +995,247 @@ export class ChessScene {
       fx.dispose?.();
     }
     this.captureEffects = [];
+    for (const sx of this.slashEffects) {
+      sx.group?.parent?.remove(sx.group);
+      sx.dispose?.();
+    }
+    this.slashEffects = [];
+    for (const rx of this.rebirthEffects) {
+      rx.group?.parent?.remove(rx.group);
+      rx.dispose?.();
+    }
+    this.rebirthEffects = [];
+  }
+
+  _cleanupActiveBattles() {
+    for (let i = this.animations.length - 1; i >= 0; i--) {
+      const anim = this.animations[i];
+      if (anim.kind === 'warriorCut') {
+        anim.cleanup?.(true);
+        this.animations.splice(i, 1);
+      } else if (anim.kind === 'rebirth') {
+        anim.finalize?.();
+        this.animations.splice(i, 1);
+      } else if (anim.kind === 'captureKnock' && anim.isWarrior) {
+        anim.onComplete?.();
+        this.animations.splice(i, 1);
+      }
+    }
+  }
+
+  _spawnRebirthEffect(worldPos) {
+    const group = new THREE.Group();
+    this.fxGroup.add(group);
+
+    // Ascending golden-cyan pillar of light
+    const beamGeo = new THREE.CylinderGeometry(0.14, 0.34, 2.2, 24, 1, true);
+    const beamMat = new THREE.MeshBasicMaterial({
+      color: '#ffe284',
+      transparent: true,
+      opacity: 0.72,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const beam = new THREE.Mesh(beamGeo, beamMat);
+    beam.position.set(worldPos.x, BOARD_TOP_Y + 1.1, worldPos.z);
+
+    const innerBeamGeo = new THREE.CylinderGeometry(0.08, 0.2, 2.0, 20, 1, true);
+    const innerBeamMat = new THREE.MeshBasicMaterial({
+      color: '#5ef7dc',
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const innerBeam = new THREE.Mesh(innerBeamGeo, innerBeamMat);
+    innerBeam.position.set(worldPos.x, BOARD_TOP_Y + 1.0, worldPos.z);
+
+    // Rising power rings
+    const ringGeo = new THREE.TorusGeometry(0.32, 0.018, 10, 32);
+    ringGeo.rotateX(Math.PI / 2);
+    const goldRingMat = new THREE.MeshBasicMaterial({
+      color: '#ffd86b',
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const cyanRingMat = new THREE.MeshBasicMaterial({
+      color: '#5ef7dc',
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const goldRing = new THREE.Mesh(ringGeo, goldRingMat);
+    goldRing.position.set(worldPos.x, BOARD_TOP_Y + 0.06, worldPos.z);
+    const cyanRing = new THREE.Mesh(ringGeo, cyanRingMat);
+    cyanRing.position.set(worldPos.x, BOARD_TOP_Y + 0.04, worldPos.z);
+
+    group.add(beam, innerBeam, goldRing, cyanRing);
+
+    // Spiral ascending energy motes
+    const moteGeo = new THREE.OctahedronGeometry(0.036, 0);
+    const motes = [];
+    for (let i = 0; i < 16; i++) {
+      const mMat = new THREE.MeshBasicMaterial({
+        color: i % 2 === 0 ? '#ffd86b' : '#5ef7dc',
+        transparent: true,
+        opacity: 0.95,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const mesh = new THREE.Mesh(moteGeo, mMat);
+      const angle = (i / 16) * Math.PI * 2;
+      const radius = 0.22 + (i % 3) * 0.08;
+      const startY = BOARD_TOP_Y + 0.06 + (i % 4) * 0.08;
+      mesh.position.set(
+        worldPos.x + Math.cos(angle) * radius,
+        startY,
+        worldPos.z + Math.sin(angle) * radius,
+      );
+      group.add(mesh);
+      motes.push({
+        mesh,
+        mat: mMat,
+        angle,
+        radius,
+        startY,
+        speedY: 1.35 + (i % 3) * 0.35,
+        spin: 5.5 + (i % 2) * 2.0,
+      });
+    }
+
+    this.rebirthEffects.push({
+      group,
+      worldPos: worldPos.clone(),
+      beam,
+      beamMat,
+      innerBeam,
+      innerBeamMat,
+      goldRing,
+      goldRingMat,
+      cyanRing,
+      cyanRingMat,
+      motes,
+      elapsed: 0,
+      duration: 0.88,
+      dispose: () => {
+        beamGeo.dispose();
+        beamMat.dispose();
+        innerBeamGeo.dispose();
+        innerBeamMat.dispose();
+        ringGeo.dispose();
+        goldRingMat.dispose();
+        cyanRingMat.dispose();
+        moteGeo.dispose();
+        motes.forEach((m) => m.mat.dispose());
+      },
+    });
+  }
+
+  _spawnSlashArc(strikePos, targetPos, dir) {
+    const group = new THREE.Group();
+    this.fxGroup.add(group);
+
+    const right = new THREE.Vector3(-dir.z, 0, dir.x).normalize();
+    const pStart = strikePos
+      .clone()
+      .add(new THREE.Vector3(0, 1.18, 0))
+      .addScaledVector(right, -0.26);
+    const pMid = targetPos
+      .clone()
+      .add(new THREE.Vector3(0, 0.78, 0))
+      .addScaledVector(right, 0.28);
+    const pEnd = targetPos.clone().add(new THREE.Vector3(0, 0.14, 0));
+
+    const curve = new THREE.QuadraticBezierCurve3(pStart, pMid, pEnd);
+    const outerGeo = new THREE.TubeGeometry(curve, 20, 0.048, 8, false);
+    const outerMat = new THREE.MeshBasicMaterial({
+      color: '#5ef7dc',
+      transparent: true,
+      opacity: 0.92,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const outerMesh = new THREE.Mesh(outerGeo, outerMat);
+
+    const coreGeo = new THREE.TubeGeometry(curve, 20, 0.018, 8, false);
+    const coreMat = new THREE.MeshBasicMaterial({
+      color: '#fff4c4',
+      transparent: true,
+      opacity: 0.98,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const coreMesh = new THREE.Mesh(coreGeo, coreMat);
+
+    const burstGeo = new THREE.RingGeometry(0.12, 0.3, 28);
+    const burstMat = new THREE.MeshBasicMaterial({
+      color: '#5ef7dc',
+      transparent: true,
+      opacity: 0.95,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const burstRing = new THREE.Mesh(burstGeo, burstMat);
+    burstRing.rotation.x = -Math.PI / 2;
+    burstRing.position.set(targetPos.x, BOARD_TOP_Y + 0.018, targetPos.z);
+
+    group.add(outerMesh, coreMesh, burstRing);
+
+    this.slashEffects.push({
+      group,
+      outerMat,
+      coreMat,
+      burstRing,
+      burstMat,
+      elapsed: 0,
+      duration: 0.38,
+      dispose: () => {
+        outerGeo.dispose();
+        outerMat.dispose();
+        coreGeo.dispose();
+        coreMat.dispose();
+        burstGeo.dispose();
+        burstMat.dispose();
+      },
+    });
+  }
+
+  _spawnTransformBurst(worldPos) {
+    const group = new THREE.Group();
+    this.fxGroup.add(group);
+    const geo = new THREE.RingGeometry(0.1, 0.22, 24);
+    const mat = new THREE.MeshBasicMaterial({
+      color: '#6dfbe4',
+      transparent: true,
+      opacity: 0.85,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const ring = new THREE.Mesh(geo, mat);
+    ring.rotation.x = -Math.PI / 2;
+    ring.position.set(worldPos.x, BOARD_TOP_Y + 0.016, worldPos.z);
+    group.add(ring);
+
+    this.slashEffects.push({
+      group,
+      outerMat: mat,
+      coreMat: null,
+      burstRing: ring,
+      burstMat: mat,
+      elapsed: 0,
+      duration: 0.3,
+      dispose: () => {
+        geo.dispose();
+        mat.dispose();
+      },
+    });
   }
 
   _spawnMoveTrail(fromSq, toSq) {
@@ -1046,18 +1323,169 @@ export class ChessScene {
   animateTransition(transition, rules) {
     if (!transition) return 0;
 
+    this._cleanupActiveBattles();
+
     let maxDuration = 0.5;
     const movingGrp = this.activePieces.get(transition.movingId);
     const fromWorld = this.squareToWorld(transition.from);
     const toWorld = this.squareToWorld(transition.to);
 
-    if (movingGrp) {
-      if (transition.promoted && transition.newType) {
-        const key = `${transition.color}_${transition.newType}`;
-        this._populatePieceGroupMeshes(movingGrp, key, transition.color);
+    const isPromotion = Boolean(movingGrp && transition.promoted && transition.newType);
+    const promotedKey = isPromotion ? `${transition.color}_${transition.newType}` : null;
+    const scheduleRebirth = (delaySec) => {
+      if (!isPromotion) return 0;
+      const rebirthDur = 0.56;
+      const finalize = () => {
+        this._populatePieceGroupMeshes(movingGrp, promotedKey, transition.color);
         movingGrp.userData.type = transition.newType;
-      }
+        movingGrp.scale.setScalar(1);
+        movingGrp.visible = true;
+      };
+      this.animations.push({
+        kind: 'rebirth',
+        mesh: movingGrp,
+        worldPos: toWorld.clone(),
+        triggered: false,
+        delay: delaySec,
+        elapsed: 0,
+        duration: rebirthDur,
+        trigger: () => {
+          this._populatePieceGroupMeshes(movingGrp, promotedKey, transition.color);
+          movingGrp.userData.type = transition.newType;
+          movingGrp.visible = true;
+          this._spawnRebirthEffect(toWorld);
+        },
+        finalize,
+      });
+      return delaySec + rebirthDur;
+    };
 
+    // Battle Capture ("Cut"): pieces transform into armored 3D warriors and clash!
+    if (transition.capturedRecord && movingGrp) {
+      const capId = transition.capturedRecord.id;
+      const capGrp = this.activePieces.get(capId);
+      if (capGrp) {
+        this.activePieces.delete(capId);
+        const capWorld = capGrp.position.clone();
+        const delta = toWorld.clone().sub(fromWorld);
+        delta.y = 0;
+        const dist = Math.max(0.2, delta.length());
+        const dir = delta.clone().normalize();
+        const yaw = Math.atan2(dir.x, dir.z);
+        const strikePos = toWorld.clone().addScaledVector(dir, -Math.min(0.46, dist * 0.45));
+
+        const atkArmor =
+          transition.color === 'w' ? this.materials.whiteArmor : this.materials.blackArmor;
+        const defArmor =
+          transition.capturedRecord.color === 'w'
+            ? this.materials.whiteArmor
+            : this.materials.blackArmor;
+
+        const attackerRig = createWarriorRig(
+          movingGrp.userData.type,
+          atkArmor,
+          this.materials.goldAccent,
+          this.materials.warriorGlow,
+        );
+        attackerRig.root.position.copy(fromWorld);
+        attackerRig.root.rotation.y = yaw;
+        attackerRig.root.scale.setScalar(0.01);
+        this.scene.add(attackerRig.root);
+
+        const defenderRig = createWarriorRig(
+          transition.capturedRecord.type,
+          defArmor,
+          this.materials.goldAccent,
+          this.materials.warriorGlow,
+        );
+        defenderRig.root.position.copy(capWorld);
+        defenderRig.root.rotation.y = yaw + Math.PI;
+        defenderRig.root.scale.setScalar(0.01);
+        defenderRig.leftArm.rotation.x = -0.95;
+        defenderRig.leftArm.rotation.z = 0.25;
+        this.scene.add(defenderRig.root);
+
+        this._spawnTransformBurst(fromWorld);
+        this._spawnTransformBurst(capWorld);
+        this._spawnMoveTrail(transition.from, transition.to);
+
+        movingGrp.userData.square = transition.to;
+        const totalDur = 1.08;
+        maxDuration = totalDur;
+        const impactTime = 0.52;
+
+        const knockEnd = capWorld
+          .clone()
+          .addScaledVector(dir, 0.78)
+          .add(new THREE.Vector3(0, 0.34, 0));
+
+        this.animations.push({
+          kind: 'warriorCut',
+          movingGrp,
+          capGrp,
+          attackerRig,
+          defenderRig,
+          fromWorld,
+          strikePos,
+          toWorld,
+          capWorld,
+          knockEnd,
+          dir,
+          capturedColor: transition.capturedRecord.color,
+          impactTriggered: false,
+          defenderHandedOff: false,
+          elapsed: 0,
+          duration: totalDur,
+          impactTime,
+          cleanup: () => {
+            this.scene.remove(attackerRig.root);
+            attackerRig.dispose();
+            this.scene.remove(capGrp);
+            if (defenderRig.root.parent === this.scene) {
+              this.scene.remove(defenderRig.root);
+              defenderRig.dispose();
+            }
+            movingGrp.visible = true;
+            movingGrp.position.copy(toWorld);
+            movingGrp.scale.setScalar(1);
+          },
+        });
+
+        // Materialize captured trophy piece in side tray right after the cut
+        const trayGrp = this._createPieceGroup(
+          capId,
+          transition.capturedRecord.type,
+          transition.capturedRecord.color,
+          null,
+        );
+        if (trayGrp) {
+          const capSameColor = rules.capturedPieces.filter(
+            (p) => p.color === transition.capturedRecord.color,
+          );
+          const slotIdx = Math.max(0, capSameColor.length - 1);
+          const slotPos = this._getCapturedSlotPosition(transition.capturedRecord.color, slotIdx);
+          trayGrp.position.copy(slotPos);
+          trayGrp.scale.setScalar(0.001);
+          trayGrp.visible = false;
+          trayGrp.userData.square = null;
+          this.capturedPieces.set(capId, trayGrp);
+
+          this.animations.push({
+            kind: 'trayPop',
+            mesh: trayGrp,
+            startScale: 0.01,
+            endScale: 0.76,
+            delay: impactTime + 0.2,
+            elapsed: 0,
+            duration: 0.24,
+          });
+        }
+
+        return Math.max(maxDuration, scheduleRebirth(1.06));
+      }
+    }
+
+    if (movingGrp) {
       const startPos = movingGrp.position.clone();
       movingGrp.userData.square = transition.to;
       const isKnight = movingGrp.userData.type === 'n';
@@ -1077,6 +1505,9 @@ export class ChessScene {
       });
 
       this._spawnMoveTrail(transition.from, transition.to);
+      if (isPromotion) {
+        maxDuration = Math.max(maxDuration, scheduleRebirth(dur * 0.96));
+      }
     }
 
     if (transition.rookMove) {
@@ -1538,6 +1969,137 @@ export class ChessScene {
       anim.elapsed += dt;
       const t = Math.min(1, anim.elapsed / anim.duration);
 
+      if (anim.kind === 'warriorCut') {
+        const el = anim.elapsed;
+        const {
+          movingGrp,
+          capGrp,
+          attackerRig,
+          defenderRig,
+          fromWorld,
+          strikePos,
+          toWorld,
+          capWorld,
+          knockEnd,
+          dir,
+        } = anim;
+
+        // Phase 1 (0 -> 0.16s): Staunton pieces morph into armored 3D warriors
+        if (el < 0.16) {
+          const p = easeOutCubic(el / 0.16);
+          movingGrp.scale.setScalar(Math.max(0.01, 1 - p));
+          capGrp.scale.setScalar(Math.max(0.01, 1 - p));
+          const wScale = p > 0.8 ? 1.06 - (p - 0.8) * 0.3 : p * 1.32;
+          attackerRig.root.scale.setScalar(Math.max(0.01, wScale));
+          defenderRig.root.scale.setScalar(Math.max(0.01, wScale));
+        } else {
+          movingGrp.visible = false;
+          capGrp.visible = false;
+          if (!anim.defenderHandedOff) {
+            defenderRig.root.scale.setScalar(1);
+          }
+
+          // Phase 2 (0.16 -> 0.44s): Charge / stride to strike range + overhead weapon wind-up
+          if (el < 0.44) {
+            const p = easeInOutCubic((el - 0.16) / 0.28);
+            attackerRig.root.position.lerpVectors(fromWorld, strikePos, p);
+            attackerRig.root.position.y += Math.sin(p * Math.PI) * 0.26;
+            attackerRig.leftLeg.rotation.x = Math.sin(p * Math.PI * 2) * 0.55;
+            attackerRig.rightLeg.rotation.x = -Math.sin(p * Math.PI * 2) * 0.55;
+            attackerRig.rightArm.rotation.x = -2.25 * p;
+            attackerRig.body.rotation.x = -0.24 * p;
+            if (attackerRig.cape) attackerRig.cape.rotation.x = 0.26 + 0.45 * p;
+          } else if (el < 0.64) {
+            // Phase 3 (0.44 -> 0.64s): Downward slam strike + glowing cyan-gold slash arc
+            const p = easeOutCubic((el - 0.44) / 0.2);
+            attackerRig.root.position.copy(strikePos);
+            attackerRig.leftLeg.rotation.x = 0.18;
+            attackerRig.rightLeg.rotation.x = -0.18;
+            attackerRig.rightArm.rotation.x = THREE.MathUtils.lerp(-2.25, 0.9, p);
+            attackerRig.body.rotation.x = THREE.MathUtils.lerp(-0.24, 0.34, p);
+            if (attackerRig.cape) attackerRig.cape.rotation.x = 0.65 - 0.25 * p;
+
+            if (!anim.impactTriggered && el >= anim.impactTime) {
+              anim.impactTriggered = true;
+              anim.defenderHandedOff = true;
+              this._spawnSlashArc(strikePos, toWorld, dir);
+              this._spawnCaptureImpact(capWorld, anim.capturedColor);
+
+              this.animations.push({
+                kind: 'captureKnock',
+                isWarrior: true,
+                mesh: defenderRig.root,
+                startPos: capWorld.clone(),
+                endPos: knockEnd,
+                spinSign: Math.random() < 0.5 ? 1 : -1,
+                delay: 0,
+                elapsed: 0,
+                duration: 0.36,
+                capturedColor: anim.capturedColor,
+                impactOrigin: capWorld,
+                impactTriggered: true,
+                onComplete: () => {
+                  this.scene.remove(defenderRig.root);
+                  defenderRig.dispose();
+                },
+              });
+            }
+          } else if (el < 0.88) {
+            // Phase 4a (0.64 -> 0.88s): Step onto captured square & lower weapon
+            const p = easeInOutCubic((el - 0.64) / 0.24);
+            attackerRig.root.position.lerpVectors(strikePos, toWorld, p);
+            attackerRig.leftLeg.rotation.x = Math.sin(p * Math.PI) * 0.35;
+            attackerRig.rightLeg.rotation.x = -Math.sin(p * Math.PI) * 0.35;
+            attackerRig.rightArm.rotation.x = THREE.MathUtils.lerp(0.9, 0, p);
+            attackerRig.body.rotation.x = THREE.MathUtils.lerp(0.34, 0, p);
+            if (attackerRig.cape) attackerRig.cape.rotation.x = THREE.MathUtils.lerp(0.4, 0.22, p);
+          } else {
+            // Phase 4b (0.88 -> 1.08s): Morph cleanly back into Staunton piece
+            const p = easeOutCubic((el - 0.88) / 0.2);
+            attackerRig.root.position.copy(toWorld);
+            attackerRig.root.scale.setScalar(Math.max(0.01, 1 - p));
+            movingGrp.visible = true;
+            movingGrp.position.copy(toWorld);
+            movingGrp.scale.setScalar(Math.max(0.01, p));
+          }
+        }
+
+        if (t >= 1) {
+          this.scene.remove(attackerRig.root);
+          attackerRig.dispose();
+          this.scene.remove(capGrp);
+          if (!anim.defenderHandedOff && defenderRig.root.parent === this.scene) {
+            this.scene.remove(defenderRig.root);
+            defenderRig.dispose();
+          }
+          movingGrp.visible = true;
+          movingGrp.position.copy(toWorld);
+          movingGrp.scale.setScalar(1);
+          this.animations.splice(i, 1);
+        }
+        continue;
+      }
+
+      if (anim.kind === 'rebirth') {
+        if (!anim.triggered) {
+          anim.triggered = true;
+          anim.trigger();
+        }
+        anim.elapsed += dt;
+        const t = Math.min(1, anim.elapsed / anim.duration);
+        // Dramatic rebirth scale surge: 0.45 -> 1.24 -> 1.0
+        const pulse =
+          t < 0.45
+            ? THREE.MathUtils.lerp(0.45, 1.24, easeOutCubic(t / 0.45))
+            : THREE.MathUtils.lerp(1.24, 1.0, easeInOutCubic((t - 0.45) / 0.55));
+        anim.mesh.scale.setScalar(pulse);
+        if (t >= 1) {
+          anim.finalize();
+          this.animations.splice(i, 1);
+        }
+        continue;
+      }
+
       if (anim.kind === 'captureKnock') {
         const e = easeOutCubic(t);
         anim.mesh.position.lerpVectors(anim.startPos, anim.endPos, e);
@@ -1594,6 +2156,64 @@ export class ChessScene {
       }
     }
 
+    for (let i = this.slashEffects.length - 1; i >= 0; i--) {
+      const sx = this.slashEffects[i];
+      sx.elapsed += dt;
+      const t = Math.min(1, sx.elapsed / sx.duration);
+      const fade = Math.max(0, 1 - t);
+      if (sx.outerMat) sx.outerMat.opacity = 0.92 * fade;
+      if (sx.coreMat) sx.coreMat.opacity = 0.98 * fade;
+      if (sx.burstRing) {
+        sx.burstRing.scale.setScalar(1 + t * 2.5);
+        sx.burstMat.opacity = 0.9 * fade;
+      }
+      if (t >= 1) {
+        this.fxGroup.remove(sx.group);
+        sx.dispose();
+        this.slashEffects.splice(i, 1);
+      }
+    }
+
+    for (let i = this.rebirthEffects.length - 1; i >= 0; i--) {
+      const rx = this.rebirthEffects[i];
+      rx.elapsed += dt;
+      const t = Math.min(1, rx.elapsed / rx.duration);
+      const fade = t < 0.25 ? t / 0.25 : Math.max(0, 1 - (t - 0.25) / 0.75);
+
+      const beamWidth = 0.85 + t * 0.65;
+      rx.beam.scale.set(beamWidth, 1, beamWidth);
+      rx.beamMat.opacity = 0.72 * fade;
+      rx.innerBeam.scale.set(0.75 + t * 0.4, 1, 0.75 + t * 0.4);
+      rx.innerBeamMat.opacity = 0.85 * fade;
+
+      rx.goldRing.position.y = BOARD_TOP_Y + 0.06 + t * 1.25;
+      rx.goldRing.scale.setScalar(0.85 + Math.sin(t * Math.PI) * 0.65);
+      rx.goldRingMat.opacity = 0.95 * fade;
+
+      rx.cyanRing.position.y = BOARD_TOP_Y + 0.04 + t * 0.95;
+      rx.cyanRing.scale.setScalar(1.1 + t * 0.9);
+      rx.cyanRingMat.opacity = 0.85 * (1 - t);
+
+      for (const m of rx.motes) {
+        const a = m.angle + rx.elapsed * m.spin;
+        const r = Math.max(0.08, m.radius * (1 - t * 0.35));
+        m.mesh.position.set(
+          rx.worldPos.x + Math.cos(a) * r,
+          m.startY + rx.elapsed * m.speedY,
+          rx.worldPos.z + Math.sin(a) * r,
+        );
+        m.mesh.rotation.y += 6 * dt;
+        m.mat.opacity = 0.95 * (1 - t);
+        m.mesh.scale.setScalar(Math.max(0.1, 1 - t * 0.65));
+      }
+
+      if (t >= 1) {
+        this.fxGroup.remove(rx.group);
+        rx.dispose();
+        this.rebirthEffects.splice(i, 1);
+      }
+    }
+
     for (let i = this.moveTrails.length - 1; i >= 0; i--) {
       const tr = this.moveTrails[i];
       tr.elapsed += dt;
@@ -1625,9 +2245,13 @@ export class ChessScene {
     dom.removeEventListener('pointermove', this._onPointerMove);
     dom.removeEventListener('contextmenu', this._onContextMenu);
     window.removeEventListener('resize', this._onResize);
+    this._cleanupActiveBattles();
     this.controls.dispose();
     this.squareGlowTexture?.dispose();
     this.materials.goldAccent?.dispose();
+    this.materials.whiteArmor?.dispose();
+    this.materials.blackArmor?.dispose();
+    this.materials.warriorGlow?.dispose();
     this.renderer.dispose();
     if (dom.parentNode === this.container) {
       this.container.removeChild(dom);
