@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { HDRLoader } from 'three/addons/loaders/HDRLoader.js';
-import { createWarriorRig } from './WarriorCutBuilder.js';
+import { WarriorBattle } from './WarriorBattle.js';
 
 const WORLD_SCALE = 12;
 const RAW_SQUARE_STEP = 0.05788809061;
@@ -154,8 +154,11 @@ export class ChessScene {
       antialias: true,
       powerPreference: 'high-performance',
     });
+    // Phones/tablets: cap pixel ratio + lighter battle FX to keep 60fps and avoid thermal throttling
+    const coarse = window.matchMedia?.('(pointer: coarse)').matches;
+    this.isLowPower = Boolean(coarse || Math.min(window.screen?.width || 9999, window.screen?.height || 9999) < 600);
     this.renderer.setSize(width, height);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, this.isLowPower ? 1.75 : 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
@@ -1324,6 +1327,7 @@ export class ChessScene {
     if (!transition) return 0;
 
     this._cleanupActiveBattles();
+    this.lastCaptureImpactDelay = null;
 
     let maxDuration = 0.5;
     const movingGrp = this.activePieces.get(transition.movingId);
@@ -1367,84 +1371,41 @@ export class ChessScene {
       if (capGrp) {
         this.activePieces.delete(capId);
         const capWorld = capGrp.position.clone();
-        const delta = toWorld.clone().sub(fromWorld);
-        delta.y = 0;
-        const dist = Math.max(0.2, delta.length());
-        const dir = delta.clone().normalize();
-        const yaw = Math.atan2(dir.x, dir.z);
-        const strikePos = toWorld.clone().addScaledVector(dir, -Math.min(0.46, dist * 0.45));
-
-        const atkArmor =
-          transition.color === 'w' ? this.materials.whiteArmor : this.materials.blackArmor;
-        const defArmor =
-          transition.capturedRecord.color === 'w'
-            ? this.materials.whiteArmor
-            : this.materials.blackArmor;
-
-        const attackerRig = createWarriorRig(
-          movingGrp.userData.type,
-          atkArmor,
-          this.materials.goldAccent,
-          this.materials.warriorGlow,
-        );
-        attackerRig.root.position.copy(fromWorld);
-        attackerRig.root.rotation.y = yaw;
-        attackerRig.root.scale.setScalar(0.01);
-        this.scene.add(attackerRig.root);
-
-        const defenderRig = createWarriorRig(
-          transition.capturedRecord.type,
-          defArmor,
-          this.materials.goldAccent,
-          this.materials.warriorGlow,
-        );
-        defenderRig.root.position.copy(capWorld);
-        defenderRig.root.rotation.y = yaw + Math.PI;
-        defenderRig.root.scale.setScalar(0.01);
-        defenderRig.leftArm.rotation.x = -0.95;
-        defenderRig.leftArm.rotation.z = 0.25;
-        this.scene.add(defenderRig.root);
-
-        this._spawnTransformBurst(fromWorld);
-        this._spawnTransformBurst(capWorld);
+        capWorld.y = BOARD_TOP_Y;
         this._spawnMoveTrail(transition.from, transition.to);
-
         movingGrp.userData.square = transition.to;
-        const totalDur = 1.08;
-        maxDuration = totalDur;
-        const impactTime = 0.52;
 
-        const knockEnd = capWorld
-          .clone()
-          .addScaledVector(dir, 0.78)
-          .add(new THREE.Vector3(0, 0.34, 0));
+        const w = this.container.clientWidth || window.innerWidth;
+        const h = this.container.clientHeight || window.innerHeight;
+        const battle = new WarriorBattle({
+          scene: this.scene,
+          renderer: this.renderer,
+          boardY: BOARD_TOP_Y,
+          quality: this.isLowPower ? 'low' : 'high',
+          isPortrait: h > w,
+          movingGrp,
+          capGrp,
+          attacker: { type: movingGrp.userData.type, color: transition.color },
+          defender: { type: transition.capturedRecord.type, color: transition.capturedRecord.color },
+          fromWorld,
+          toWorld,
+          capWorld,
+          materials: this.materials,
+        });
+        const totalDur = battle.realDuration;
+        const impactTime = battle.impactRealTime;
+        this.lastCaptureImpactDelay = impactTime;
+        maxDuration = totalDur;
 
         this.animations.push({
           kind: 'warriorCut',
-          movingGrp,
-          capGrp,
-          attackerRig,
-          defenderRig,
-          fromWorld,
-          strikePos,
-          toWorld,
-          capWorld,
-          knockEnd,
-          dir,
-          capturedColor: transition.capturedRecord.color,
-          impactTriggered: false,
-          defenderHandedOff: false,
+          battle,
+          delay: 0,
           elapsed: 0,
           duration: totalDur,
-          impactTime,
           cleanup: () => {
-            this.scene.remove(attackerRig.root);
-            attackerRig.dispose();
+            battle.dispose();
             this.scene.remove(capGrp);
-            if (defenderRig.root.parent === this.scene) {
-              this.scene.remove(defenderRig.root);
-              defenderRig.dispose();
-            }
             movingGrp.visible = true;
             movingGrp.position.copy(toWorld);
             movingGrp.scale.setScalar(1);
@@ -1475,13 +1436,13 @@ export class ChessScene {
             mesh: trayGrp,
             startScale: 0.01,
             endScale: 0.76,
-            delay: impactTime + 0.2,
+            delay: impactTime + 0.35,
             elapsed: 0,
             duration: 0.24,
           });
         }
 
-        return Math.max(maxDuration, scheduleRebirth(1.06));
+        return Math.max(maxDuration, scheduleRebirth(totalDur));
       }
     }
 
@@ -1743,12 +1704,17 @@ export class ChessScene {
     const tanHalfX = tanHalfY * aspect;
 
     const endTarget = new THREE.Vector3(0, 0.24, 0);
+    const portrait = aspect < 0.85;
     const basePos =
       preset === 'top'
         ? new THREE.Vector3(0, 9.6, sign * 0.42)
         : preset === 'angled'
-          ? new THREE.Vector3(-sign * 3.8, 5.5, sign * 6.6)
-          : new THREE.Vector3(0, 7.1, sign * 8.0);
+          ? portrait
+            ? new THREE.Vector3(-sign * 2.6, 7.4, sign * 5.4)
+            : new THREE.Vector3(-sign * 3.8, 5.5, sign * 6.6)
+          : portrait
+            ? new THREE.Vector3(0, 8.6, sign * 5.6)
+            : new THREE.Vector3(0, 7.1, sign * 8.0);
 
     const offset = basePos.clone().sub(endTarget);
     const baseDist = offset.length();
@@ -1768,9 +1734,11 @@ export class ChessScene {
       new THREE.Vector3(2.55, 1.35, 2.55),
     ];
 
-    const maxSafeX = aspect < 1 ? 0.92 : 0.88;
-    const minSafeY = -0.82;
-    const maxSafeY = aspect < 1 ? 0.72 : 0.74;
+    // Portrait phones: the board is width-limited, so let it span almost edge to edge.
+    // Keep clear of the top bar (top) and the toast/clock pill (bottom).
+    const maxSafeX = portrait ? 0.985 : aspect < 1 ? 0.94 : 0.88;
+    const minSafeY = portrait ? -0.74 : -0.82;
+    const maxSafeY = portrait ? 0.7 : aspect < 1 ? 0.72 : 0.74;
 
     const fitsAtScale = (scale) => {
       const camPos = endTarget.clone().addScaledVector(dir, baseDist * scale);
@@ -1872,7 +1840,8 @@ export class ChessScene {
       if (e.pointerType === 'mouse' && e.button !== 0) return;
       const dx = e.clientX - this.pointerDownPos.x;
       const dy = e.clientY - this.pointerDownPos.y;
-      if (dx * dx + dy * dy > 49) return;
+      const tol = e.pointerType === 'mouse' ? 49 : 196;
+      if (dx * dx + dy * dy > tol) return;
       const sq = this._getSquareFromClientCoords(e.clientX, e.clientY);
       if (sq) {
         this.onSquareClick(sq);
@@ -1931,6 +1900,8 @@ export class ChessScene {
     dom.addEventListener('pointermove', this._onPointerMove);
     dom.addEventListener('contextmenu', this._onContextMenu);
     window.addEventListener('resize', this._onResize);
+    window.addEventListener('orientationchange', this._onResize);
+    window.visualViewport?.addEventListener('resize', this._onResize);
   }
 
   _animate() {
@@ -1970,111 +1941,9 @@ export class ChessScene {
       const t = Math.min(1, anim.elapsed / anim.duration);
 
       if (anim.kind === 'warriorCut') {
-        const el = anim.elapsed;
-        const {
-          movingGrp,
-          capGrp,
-          attackerRig,
-          defenderRig,
-          fromWorld,
-          strikePos,
-          toWorld,
-          capWorld,
-          knockEnd,
-          dir,
-        } = anim;
-
-        // Phase 1 (0 -> 0.16s): Staunton pieces morph into armored 3D warriors
-        if (el < 0.16) {
-          const p = easeOutCubic(el / 0.16);
-          movingGrp.scale.setScalar(Math.max(0.01, 1 - p));
-          capGrp.scale.setScalar(Math.max(0.01, 1 - p));
-          const wScale = p > 0.8 ? 1.06 - (p - 0.8) * 0.3 : p * 1.32;
-          attackerRig.root.scale.setScalar(Math.max(0.01, wScale));
-          defenderRig.root.scale.setScalar(Math.max(0.01, wScale));
-        } else {
-          movingGrp.visible = false;
-          capGrp.visible = false;
-          if (!anim.defenderHandedOff) {
-            defenderRig.root.scale.setScalar(1);
-          }
-
-          // Phase 2 (0.16 -> 0.44s): Charge / stride to strike range + overhead weapon wind-up
-          if (el < 0.44) {
-            const p = easeInOutCubic((el - 0.16) / 0.28);
-            attackerRig.root.position.lerpVectors(fromWorld, strikePos, p);
-            attackerRig.root.position.y += Math.sin(p * Math.PI) * 0.26;
-            attackerRig.leftLeg.rotation.x = Math.sin(p * Math.PI * 2) * 0.55;
-            attackerRig.rightLeg.rotation.x = -Math.sin(p * Math.PI * 2) * 0.55;
-            attackerRig.rightArm.rotation.x = -2.25 * p;
-            attackerRig.body.rotation.x = -0.24 * p;
-            if (attackerRig.cape) attackerRig.cape.rotation.x = 0.26 + 0.45 * p;
-          } else if (el < 0.64) {
-            // Phase 3 (0.44 -> 0.64s): Downward slam strike + glowing cyan-gold slash arc
-            const p = easeOutCubic((el - 0.44) / 0.2);
-            attackerRig.root.position.copy(strikePos);
-            attackerRig.leftLeg.rotation.x = 0.18;
-            attackerRig.rightLeg.rotation.x = -0.18;
-            attackerRig.rightArm.rotation.x = THREE.MathUtils.lerp(-2.25, 0.9, p);
-            attackerRig.body.rotation.x = THREE.MathUtils.lerp(-0.24, 0.34, p);
-            if (attackerRig.cape) attackerRig.cape.rotation.x = 0.65 - 0.25 * p;
-
-            if (!anim.impactTriggered && el >= anim.impactTime) {
-              anim.impactTriggered = true;
-              anim.defenderHandedOff = true;
-              this._spawnSlashArc(strikePos, toWorld, dir);
-              this._spawnCaptureImpact(capWorld, anim.capturedColor);
-
-              this.animations.push({
-                kind: 'captureKnock',
-                isWarrior: true,
-                mesh: defenderRig.root,
-                startPos: capWorld.clone(),
-                endPos: knockEnd,
-                spinSign: Math.random() < 0.5 ? 1 : -1,
-                delay: 0,
-                elapsed: 0,
-                duration: 0.36,
-                capturedColor: anim.capturedColor,
-                impactOrigin: capWorld,
-                impactTriggered: true,
-                onComplete: () => {
-                  this.scene.remove(defenderRig.root);
-                  defenderRig.dispose();
-                },
-              });
-            }
-          } else if (el < 0.88) {
-            // Phase 4a (0.64 -> 0.88s): Step onto captured square & lower weapon
-            const p = easeInOutCubic((el - 0.64) / 0.24);
-            attackerRig.root.position.lerpVectors(strikePos, toWorld, p);
-            attackerRig.leftLeg.rotation.x = Math.sin(p * Math.PI) * 0.35;
-            attackerRig.rightLeg.rotation.x = -Math.sin(p * Math.PI) * 0.35;
-            attackerRig.rightArm.rotation.x = THREE.MathUtils.lerp(0.9, 0, p);
-            attackerRig.body.rotation.x = THREE.MathUtils.lerp(0.34, 0, p);
-            if (attackerRig.cape) attackerRig.cape.rotation.x = THREE.MathUtils.lerp(0.4, 0.22, p);
-          } else {
-            // Phase 4b (0.88 -> 1.08s): Morph cleanly back into Staunton piece
-            const p = easeOutCubic((el - 0.88) / 0.2);
-            attackerRig.root.position.copy(toWorld);
-            attackerRig.root.scale.setScalar(Math.max(0.01, 1 - p));
-            movingGrp.visible = true;
-            movingGrp.position.copy(toWorld);
-            movingGrp.scale.setScalar(Math.max(0.01, p));
-          }
-        }
-
-        if (t >= 1) {
-          this.scene.remove(attackerRig.root);
-          attackerRig.dispose();
-          this.scene.remove(capGrp);
-          if (!anim.defenderHandedOff && defenderRig.root.parent === this.scene) {
-            this.scene.remove(defenderRig.root);
-            defenderRig.dispose();
-          }
-          movingGrp.visible = true;
-          movingGrp.position.copy(toWorld);
-          movingGrp.scale.setScalar(1);
+        this.cameraShake = Math.max(this.cameraShake || 0, anim.battle.shake);
+        if (anim.battle.update(dt)) {
+          anim.cleanup();
           this.animations.splice(i, 1);
         }
         continue;
@@ -2232,7 +2101,20 @@ export class ChessScene {
     }
 
     this.controls.update();
-    this.renderer.render(this.scene, this.camera);
+    const shake = this.cameraShake || 0;
+    if (shake > 0.002) {
+      const off = new THREE.Vector3(
+        (Math.random() - 0.5) * shake,
+        (Math.random() - 0.5) * shake,
+        (Math.random() - 0.5) * shake,
+      );
+      this.camera.position.add(off);
+      this.renderer.render(this.scene, this.camera);
+      this.camera.position.sub(off);
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
+    this.cameraShake = 0;
   }
 
   dispose() {
@@ -2245,6 +2127,8 @@ export class ChessScene {
     dom.removeEventListener('pointermove', this._onPointerMove);
     dom.removeEventListener('contextmenu', this._onContextMenu);
     window.removeEventListener('resize', this._onResize);
+    window.removeEventListener('orientationchange', this._onResize);
+    window.visualViewport?.removeEventListener('resize', this._onResize);
     this._cleanupActiveBattles();
     this.controls.dispose();
     this.squareGlowTexture?.dispose();

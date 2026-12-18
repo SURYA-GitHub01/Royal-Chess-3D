@@ -820,3 +820,190 @@ button:disabled {
     font-size: 14px;
   }
 }
+
+/* ============================================================
+   Mobile polish: safe areas, dynamic viewport, bottom-sheet drawer,
+   thumb-sized controls, no overflowing top bar.
+   ============================================================ */
+html,
+body {
+  height: 100dvh;
+}
+#chess-viewport {
+  height: 100dvh;
+}
+
+@media (max-width: 920px), (pointer: coarse) {
+  .top-bar {
+    top: calc(8px + env(safe-area-inset-top));
+    left: calc(8px + env(safe-area-inset-left));
+    right: calc(8px + env(safe-area-inset-right));
+  }
+  .secondary-controls {
+    top: calc(64px + env(safe-area-inset-top));
+    right: calc(8px + env(safe-area-inset-right));
+    max-height: calc(100dvh - 90px);
+    overflow-y: auto;
+  }
+  .turn-badge {
+    min-width: 0;
+    max-width: 44vw;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  #turn-text {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .brand-group {
+    min-width: 0;
+    flex: 1 1 auto;
+  }
+  .top-controls {
+    flex: 0 0 auto;
+  }
+  .mini-clock-pill {
+    left: 50%;
+    transform: translateX(-50%);
+    bottom: calc(10px + env(safe-area-inset-bottom));
+  }
+  .status-toast {
+    bottom: calc(56px + env(safe-area-inset-bottom));
+    max-width: calc(100vw - 32px);
+    white-space: normal;
+    text-align: center;
+  }
+
+  /* Match details become a bottom sheet the thumb can reach */
+  .match-drawer {
+    top: auto;
+    left: calc(8px + env(safe-area-inset-left));
+    right: calc(8px + env(safe-area-inset-right));
+    bottom: calc(8px + env(safe-area-inset-bottom));
+    width: auto;
+    max-width: none;
+    max-height: 62dvh;
+    border-radius: 18px;
+    gap: 9px;
+    padding: 12px;
+  }
+  .match-drawer.closed {
+    transform: translateY(calc(100% + 30px));
+  }
+  .move-list {
+    max-height: 22dvh;
+  }
+
+  /* Modals scroll instead of clipping on short screens */
+  .modal-backdrop {
+    padding: calc(12px + env(safe-area-inset-top)) 12px calc(12px + env(safe-area-inset-bottom));
+    align-items: center;
+    overflow-y: auto;
+  }
+  .modal-card {
+    max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+    overflow-y: auto;
+  }
+  .seg-btn {
+    min-height: 44px;
+  }
+  .btn-start-lg {
+    min-height: 50px;
+  }
+  .modal-footer .btn-chip,
+  .modal-footer .btn-primary {
+    min-height: 44px;
+  }
+}
+
+@media (max-width: 540px) {
+  .top-bar {
+    min-height: 46px;
+    padding: 5px 8px;
+    gap: 6px;
+    border-radius: 12px;
+  }
+  .brand-crown {
+    font-size: 19px;
+  }
+  .brand-group {
+    gap: 5px;
+  }
+  .turn-badge {
+    margin-left: 0;
+    padding: 4px 8px;
+    font-size: 11px;
+    gap: 5px;
+  }
+  .top-controls {
+    gap: 5px;
+  }
+  .top-controls > .btn-chip,
+  .top-controls > .btn-primary {
+    min-height: 36px;
+    padding: 6px 9px;
+    font-size: 12px;
+  }
+  .btn-tools-toggle {
+    min-width: 36px;
+    padding: 6px 8px;
+  }
+  .modal-card {
+    padding: 18px 14px;
+    border-radius: 18px;
+  }
+  .start-header {
+    margin-bottom: 14px;
+  }
+  .start-emblem {
+    font-size: 34px;
+  }
+  .modal-group {
+    margin-bottom: 12px;
+  }
+  .promo-grid {
+    gap: 8px;
+  }
+  .promo-choice {
+    min-height: 72px;
+  }
+}
+
+@media (max-width: 370px) {
+  .brand-crown {
+    display: none;
+  }
+  .turn-badge {
+    max-width: 36vw;
+  }
+  .top-controls > .btn-chip,
+  .top-controls > .btn-primary {
+    padding: 6px 7px;
+    font-size: 11px;
+  }
+}
+
+/* Landscape phones: very short height — slimmer bar, sheet from the side */
+@media (max-height: 500px) and (orientation: landscape) {
+  .top-bar {
+    top: calc(6px + env(safe-area-inset-top));
+    min-height: 40px;
+    padding: 4px 10px;
+  }
+  .top-controls > .btn-chip,
+  .top-controls > .btn-primary {
+    min-height: 32px;
+  }
+  .match-drawer {
+    top: calc(54px + env(safe-area-inset-top));
+    left: auto;
+    width: min(320px, 46vw);
+    max-height: none;
+  }
+  .match-drawer.closed {
+    transform: translateX(calc(100% + 30px));
+  }
+  .move-list {
+    max-height: none;
+  }
+}

@@ -110,6 +110,43 @@ export class ChessAudio {
 
     this._playWoodImpact(0.02, 215, 0.28, 1750);
     this._playWoodImpact(0.065, 138, 0.22, 950);
+
+    // Deep sub-boom so the slow-motion hit feels heavy
+    const boom = ctx.createOscillator();
+    const boomGain = ctx.createGain();
+    boom.type = 'sine';
+    boom.frequency.setValueAtTime(120, t);
+    boom.frequency.exponentialRampToValueAtTime(42, t + 0.35);
+    boomGain.gain.setValueAtTime(0.22, t);
+    boomGain.gain.exponentialRampToValueAtTime(0.001, t + 0.4);
+    boom.connect(boomGain);
+    boomGain.connect(ctx.destination);
+    boom.start(t);
+    boom.stop(t + 0.42);
+  }
+
+  /** Airy weapon swing that leads into the capture impact. */
+  playWhoosh() {
+    const ctx = this._ensureCtx();
+    if (!ctx || !this._noiseBuffer) return;
+    const t = ctx.currentTime;
+    const src = ctx.createBufferSource();
+    src.buffer = this._noiseBuffer;
+    src.loop = true;
+    const bp = ctx.createBiquadFilter();
+    bp.type = 'bandpass';
+    bp.Q.setValueAtTime(2.2, t);
+    bp.frequency.setValueAtTime(380, t);
+    bp.frequency.exponentialRampToValueAtTime(2600, t + 0.24);
+    const g = ctx.createGain();
+    g.gain.setValueAtTime(0.001, t);
+    g.gain.linearRampToValueAtTime(0.16, t + 0.18);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.3);
+    src.connect(bp);
+    bp.connect(g);
+    g.connect(ctx.destination);
+    src.start(t);
+    src.stop(t + 0.32);
   }
 
   playCastle() {

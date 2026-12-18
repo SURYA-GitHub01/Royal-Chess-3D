@@ -273,9 +273,16 @@ export class ChessGame {
     const { move, status } = transition;
     const activeMatchId = this.matchId;
     const isCap = Boolean(move.captured || move.isCapture() || move.isEnPassant());
+    // Battle captures report their exact (slow-motion) weapon impact time so the hit sound lands on it
+    const impactSec = this.isReady ? this.scene.lastCaptureImpactDelay : null;
     const landDelayMs = Math.round(
-      isCap ? 930 : transition.promoted ? 480 : animDuration * 720,
+      isCap ? (impactSec ?? 0.93) * 1000 : transition.promoted ? 480 : animDuration * 720,
     );
+    if (isCap && impactSec != null) {
+      setTimeout(() => {
+        if (this.matchId === activeMatchId) this.audio.playWhoosh?.();
+      }, Math.max(0, Math.round(impactSec * 1000) - 260));
+    }
 
     setTimeout(() => {
       if (this.matchId !== activeMatchId) return;
@@ -284,7 +291,7 @@ export class ChessGame {
           this.audio.playCapture();
           setTimeout(() => {
             if (this.matchId === activeMatchId) this.audio.playPromotion();
-          }, 900);
+          }, Math.max(900, Math.round((animDuration - (impactSec ?? 0.93)) * 1000)));
         } else {
           this.audio.playPromotion();
         }
